@@ -390,86 +390,6 @@ function M.setup(opts)
     return decoded
   end
 
-  local function list_herdr_terminals()
-    local decoded = exec_session_json({ "hc", "--json", "ls" }, 10)
-    local terminals = decoded.terminals or {}
-    table.sort(terminals, function(a, b)
-      local ra, rb = status_rank(a.status), status_rank(b.status)
-      if ra ~= rb then
-        return ra < rb
-      end
-      return tostring(a.address or "") < tostring(b.address or "")
-    end)
-    return terminals
-  end
-
-  local function pick_herdr_terminal(prompt)
-    local terminals = list_herdr_terminals()
-    if #terminals == 0 then
-      error("no live herdr-core terminals", 0)
-    end
-
-    local by_id = {}
-    local items = {}
-    for _, t in ipairs(terminals) do
-      local addr = tostring(t.address or "")
-      by_id[addr] = t
-      local label = display_name(t)
-      local detail_parts = {}
-      if t.agent and t.agent ~= "" then
-        table.insert(detail_parts, t.agent)
-      end
-      if t.cwd and t.cwd ~= "" then
-        table.insert(detail_parts, t.cwd)
-      end
-      local item = {
-        id = addr,
-        text = label .. " [" .. addr .. "]",
-        detail = table.concat(detail_parts, " - "),
-      }
-      if t.status and t.status ~= "" then
-        item.tag = t.status
-      end
-      table.insert(items, item)
-    end
-
-    local chosen = rex.ui.pick({
-      prompt = prompt or "Select herdr-core terminal",
-      items = items,
-    })
-    if not chosen or chosen == "" then
-      return nil
-    end
-    return by_id[chosen]
-  end
-
-  local function attach_flow(ctx, mode, prompt)
-    if not has_exec_session() then
-      local cmd = { "hc-rex", "pick" }
-      local ok_sid, sid = pcall(resolve_session_id, ctx)
-      if ok_sid and sid and sid ~= "" then
-        table.insert(cmd, "--session")
-        table.insert(cmd, sid)
-      end
-      if mode == "split" then
-        table.insert(cmd, "--split")
-        table.insert(cmd, "right")
-        local bid = ok_sid and resolve_focused_block_id(ctx, sid) or nil
-        if bid and bid ~= "" then
-          table.insert(cmd, "--block")
-          table.insert(cmd, bid)
-        end
-      end
-      return M.open_block(ctx, "hc:pick", cmd, nil, "float")
-    end
-    local terminal = pick_herdr_terminal(prompt)
-    if not terminal then
-      return nil
-    end
-    local addr = tostring(terminal.address)
-    return M.open_block(ctx, display_name(terminal) .. " [" .. addr .. "]", attach_command(addr), terminal.cwd, mode)
-  end
-
   local function pick_launch_command()
     local items = {
       { id = "shell", text = "Shell", detail = "Target host default $SHELL" },
@@ -502,22 +422,6 @@ function M.setup(opts)
     end
     return by_id[chosen] or { chosen }
   end
-
-  rex.action({
-    name = "herdr_attach_window",
-    title = "Herdr: Attach in New Window",
-    run = function(ctx)
-      return attach_flow(ctx, "window", "Attach herdr-core terminal (new window)")
-    end,
-  })
-
-  rex.action({
-    name = "herdr_attach_split",
-    title = "Herdr: Attach in Split",
-    run = function(ctx)
-      return attach_flow(ctx, "split", "Attach herdr-core terminal (split right)")
-    end,
-  })
 
   rex.action({
     name = "herdr_watch",
@@ -735,8 +639,6 @@ function M.setup(opts)
   if opts.bindings ~= false then
     local prefix = opts.prefix or "ctrl+g"
     local defaults = {
-      herdr_attach_window = prefix .. ">h",
-      herdr_attach_split = prefix .. ">s",
       herdr_watch = prefix .. ">w",
       herdr_new = prefix .. ">n",
       herdr_new_here = prefix .. ">shift+n",
@@ -745,8 +647,6 @@ function M.setup(opts)
     }
     local overrides = type(opts.bindings) == "table" and opts.bindings or {}
     local order = {
-      "herdr_attach_window",
-      "herdr_attach_split",
       "herdr_watch",
       "herdr_new",
       "herdr_new_here",

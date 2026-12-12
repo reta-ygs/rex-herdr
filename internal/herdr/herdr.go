@@ -495,7 +495,7 @@ func renderWatchScreen(terminals map[string]*Terminal) string {
 		stateColor["done"], counts["done"], ansiReset,
 		ansiDim, len(live), ansiReset,
 	)
-	fmt.Fprintf(&b, "%sRex keys: ctrl+g h (window) | ctrl+g s (split) | ctrl+g n (new) | ctrl+g t (worktree) | ctrl+g x (remove wt)%s\n\n",
+	fmt.Fprintf(&b, "%sRex keys: ctrl+g n (new) | ctrl+g N (new here) | ctrl+g t (worktree) | ctrl+g x (remove wt)%s\n\n",
 		ansiDim, ansiReset)
 
 	for _, t := range live {

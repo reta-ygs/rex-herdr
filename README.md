@@ -8,12 +8,11 @@ Standalone, zero-dependency Go CLI and Lua module integrating [Rex](https://rex.
   - `hc-rex-attach` (`hc-rex attach`): attaches to a herdr-core terminal while forwarding its live status to Rex via OSC 7501.
   - `hc-rex-watch` (`hc-rex watch`): streams all live herdr-core terminals, publishes per-terminal and aggregate status to Rex, and renders a live dashboard.
 - **Native Rex actions & keybindings** (`lua/rex_herdr.lua`):
-  - `ctrl+g>h` (`herdr_attach_window`): pick a live herdr-core terminal and attach in a new Rex window.
-  - `ctrl+g>s` (`herdr_attach_split`): pick a live herdr-core terminal and attach in a horizontal split.
   - `ctrl+g>w` (`herdr_watch`): open the herdr-core watch dashboard.
-  - `ctrl+g>n` (`herdr_new`): start a new herdr-core terminal and attach.
+  - `ctrl+g>n` (`herdr_new`): start a new herdr-core terminal in a floating pane.
+  - `ctrl+g>shift+n` (`herdr_new_here`): run `hc-rex new --here -- <cmd>` in the current pane.
   - `ctrl+g>t` (`herdr_worktree_new`): create a git worktree branched from the **currently focused tab's repository** (if the current tab is a worktree, branches from its main repository) under `~/.herdr/worktrees/<repo>/<branch>`, start a herdr-core terminal, and attach.
-  - `ctrl+g>x` (`herdr_worktree_remove`): stop herdr-core terminals in a worktree, remove the worktree (with dirty guard), and delete its branch if merged.
+  - `ctrl+g>x` (`herdr_worktree_remove`): stop herdr-core terminals in the current tab's worktree, remove the worktree (with dirty guard), and delete its branch if merged.
 - **Rex 1.0.0 & 1.0.2+ compatible**: uses `rex.exec.session` + native `rex.ui.pick`/`input` when available, and falls back to launching interactive `hc-rex` blocks on older Rex clients.
 - **Single static binary**: written in pure Go (standard library only) with `lua/rex_herdr.lua` embedded via `go:embed`.
 

@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -527,6 +528,66 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 	return summary
 }
 
+func watchHCEvents(ctx context.Context, trigger chan<- struct{}) {
+	notify := func() {
+		select {
+		case trigger <- struct{}{}:
+		default:
+		}
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		cmd := exec.CommandContext(ctx, "hc", "events", "--json")
+		stdout, err := cmd.StdoutPipe()
+		if err != nil || cmd.Start() != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+				continue
+			}
+		}
+
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			var env struct {
+				Terminals json.RawMessage `json:"terminals"`
+				Params    *struct {
+					Type string `json:"type"`
+				} `json:"params"`
+			}
+			if err := json.Unmarshal([]byte(line), &env); err != nil {
+				continue
+			}
+			if len(env.Terminals) > 0 {
+				notify()
+				continue
+			}
+			if env.Params == nil {
+				continue
+			}
+			switch env.Params.Type {
+			case "created", "finished", "removed", "restarted", "lost", "labels":
+				notify()
+			}
+		}
+		_ = cmd.Wait()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
 func Run(once bool, intervalSec float64, asJSON bool) int {
 	dismissed := make(map[string]bool)
 	syncedOnce := make(map[string]bool)
@@ -547,17 +608,19 @@ func Run(once bool, intervalSec float64, asJSON bool) int {
 		return 1
 	}
 
-	if intervalSec < 0.5 {
-		intervalSec = 0.5
+	if intervalSec < 1.0 {
+		intervalSec = 1.0
 	}
-	interval := time.Duration(intervalSec * float64(time.Second))
+	sweepInterval := time.Duration(intervalSec * float64(time.Second))
 
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	trigger := make(chan struct{}, 1)
+	go watchHCEvents(ctx, trigger)
 
 	lastErrKey := ""
-	for {
+	doReconcile := func() {
 		res := Reconcile(dismissed, syncedOnce, gitCache, true)
 		errKey := strings.Join(res.Errors, "|")
 		if errKey != "" && errKey != lastErrKey {
@@ -566,11 +629,34 @@ func Run(once bool, intervalSec float64, asJSON bool) int {
 			}
 		}
 		lastErrKey = errKey
+	}
 
+	doReconcile()
+	ticker := time.NewTicker(sweepInterval)
+	defer ticker.Stop()
+
+	for {
 		select {
-		case <-sigCh:
+		case <-ctx.Done():
 			return 0
-		case <-time.After(interval):
+		case <-trigger:
+			// Brief debounce to coalesce bursts of events (e.g. created + foreground).
+			timer := time.NewTimer(250 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return 0
+			case <-timer.C:
+			}
+			// Drain any queued trigger from during the debounce window.
+			select {
+			case <-trigger:
+			default:
+			}
+			doReconcile()
+			ticker.Reset(sweepInterval)
+		case <-ticker.C:
+			doReconcile()
 		}
 	}
 }

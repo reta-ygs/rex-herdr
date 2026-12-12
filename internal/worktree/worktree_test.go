@@ -19,7 +19,7 @@ func initTestRepo(t *testing.T, dir string) string {
 		}
 	}
 	run("init", "-b", "main")
-	run("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init")
+	run("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "init")
 	return resolvePath(dir)
 }
 

@@ -120,7 +120,7 @@ func cmdWatch(argv []string) int {
 func cmdSync(argv []string) int {
 	fs := flag.NewFlagSet("hc-rex-sync", flag.ContinueOnError)
 	once := fs.Bool("once", false, "Run a single reconciliation pass and exit")
-	interval := fs.Float64("interval", 2.0, "Polling interval in seconds")
+	interval := fs.Float64("interval", 60.0, "Fallback reconciliation sweep interval in seconds")
 	asJSON := fs.Bool("json", false, "Print JSON summary (primarily with --once)")
 	if err := fs.Parse(argv); err != nil {
 		if err == flag.ErrHelp {

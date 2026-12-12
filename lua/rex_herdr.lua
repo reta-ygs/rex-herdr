@@ -67,6 +67,10 @@ local function split_words(s)
   return words
 end
 
+local function shell_quote(arg)
+  return "'" .. tostring(arg):gsub("'", "'\\''") .. "'"
+end
+
 local function has_exec_session()
   return type(rex.exec) == "table" and type(rex.exec.session) == "function"
 end
@@ -554,6 +558,39 @@ function M.setup(opts)
   })
 
   rex.action({
+    name = "herdr_new_here",
+    title = "Herdr: New Terminal Here",
+    run = function(ctx)
+      local launch_cmd = pick_launch_command()
+      if launch_cmd == nil then
+        return nil
+      end
+      local sid = resolve_session_id(ctx)
+      local bid = resolve_focused_block_id(ctx, sid)
+      if not bid or bid == "" then
+        error("no focused terminal block", 0)
+      end
+      local line = "hc-rex new --here"
+      if #launch_cmd > 0 then
+        local parts = {}
+        for _, w in ipairs(launch_cmd) do
+          table.insert(parts, shell_quote(w))
+        end
+        line = line .. " -- " .. table.concat(parts, " ")
+      end
+      local res, err = rex.call("com.superlogical.terminal.write", {
+        session_id = sid,
+        block_id = bid,
+        args = { data = line .. "\r" },
+      })
+      if not res then
+        error("terminal.write failed: " .. tostring(err), 0)
+      end
+      return res
+    end,
+  })
+
+  rex.action({
     name = "herdr_worktree_new",
     title = "Herdr: New Worktree",
     run = function(ctx)
@@ -677,6 +714,7 @@ function M.setup(opts)
       herdr_attach_split = prefix .. ">s",
       herdr_watch = prefix .. ">w",
       herdr_new = prefix .. ">n",
+      herdr_new_here = prefix .. ">shift+n",
       herdr_worktree_new = prefix .. ">t",
       herdr_worktree_remove = prefix .. ">x",
     }
@@ -686,6 +724,7 @@ function M.setup(opts)
       "herdr_attach_split",
       "herdr_watch",
       "herdr_new",
+      "herdr_new_here",
       "herdr_worktree_new",
       "herdr_worktree_remove",
     }

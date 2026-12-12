@@ -667,7 +667,7 @@ func Create(opts CreateOptions) int {
 		_ = enc.Encode(res)
 		return 0
 	}
-	return herdr.OpenInRexOrHere(herdr.AttachCommand(created.Address), "hc:"+termName, wtPath, opts.Split, opts.Here)
+	return herdr.OpenInRexOrHere(herdr.AttachCommand(created.Address), "hc:"+termName, wtPath, opts.Split, "", opts.Here)
 }
 
 type RemoveOptions struct {

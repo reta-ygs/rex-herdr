@@ -445,7 +445,18 @@ function M.setup(opts)
 
   local function attach_flow(ctx, mode, prompt)
     if not has_exec_session() then
-      return M.open_block(ctx, "hc:pick", { "hc-rex", "pick", "--here" }, nil, mode)
+      local cmd = { "hc-rex", "pick" }
+      if mode == "split" then
+        table.insert(cmd, "--split")
+        table.insert(cmd, "right")
+        local ok_sid, sid = pcall(resolve_session_id, ctx)
+        local bid = ok_sid and resolve_focused_block_id(ctx, sid) or nil
+        if bid and bid ~= "" then
+          table.insert(cmd, "--block")
+          table.insert(cmd, bid)
+        end
+      end
+      return M.open_block(ctx, "hc:pick", cmd, nil, "float")
     end
     local terminal = pick_herdr_terminal(prompt)
     if not terminal then
@@ -531,7 +542,7 @@ function M.setup(opts)
             table.insert(cmd, w)
           end
         end
-        return M.open_block(ctx, "hc:new", cmd, nil, "window")
+        return M.open_block(ctx, "hc:new", cmd, nil, "float")
       end
 
       local cmd
@@ -552,7 +563,7 @@ function M.setup(opts)
         "hc:" .. display_name(decoded),
         attach_command(tostring(decoded.address)),
         decoded.cwd,
-        "window"
+        "float"
       )
     end,
   })
@@ -596,9 +607,9 @@ function M.setup(opts)
     run = function(ctx)
       local pids, cwds = inspect_focused_block(ctx)
       if not has_exec_session() then
-        local cmd = { "hc-rex", "wt-new", "--here" }
+        local cmd = { "hc-rex", "wt-new" }
         append_source_args(cmd, pids, cwds)
-        return M.open_block(ctx, "hc:wt-new", cmd, nil, "window")
+        return M.open_block(ctx, "hc:wt-new", cmd, nil, "float")
       end
       if not has_session_command("hc-rex") then
         error("hc-rex is not installed on the target host", 0)

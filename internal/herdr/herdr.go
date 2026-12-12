@@ -163,7 +163,7 @@ func InRex() bool {
 	return err == nil
 }
 
-func OpenInRexOrHere(cmd []string, label, cwd, split string, here bool) int {
+func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock string, here bool) int {
 	if len(cmd) == 0 {
 		return 1
 	}
@@ -185,6 +185,9 @@ func OpenInRexOrHere(cmd []string, label, cwd, split string, here bool) int {
 	rexArgs := []string{"run", "--label", label}
 	if split != "" {
 		rexArgs = append(rexArgs, "--split", split)
+		if anchorBlock != "" {
+			rexArgs = append(rexArgs, "--block", anchorBlock)
+		}
 	}
 	if cwd != "" {
 		rexArgs = append(rexArgs, "--cwd", cwd)
@@ -729,7 +732,7 @@ func Watch(noScreen bool) int {
 	return 0
 }
 
-func Pick(split string, here bool) int {
+func Pick(split, anchorBlock string, here bool) int {
 	terms, err := ListTerminals()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
@@ -766,7 +769,7 @@ func Pick(split string, here bool) int {
 	if !ok {
 		return 1
 	}
-	return OpenInRexOrHere(AttachCommand(chosenAddr), "hc:"+chosen.DisplayName(), chosen.Cwd, split, here)
+	return OpenInRexOrHere(AttachCommand(chosenAddr), "hc:"+chosen.DisplayName(), chosen.Cwd, split, anchorBlock, here)
 }
 
 func NewTerminal(name, cwd, split string, here bool, command []string) int {
@@ -811,9 +814,9 @@ func NewTerminal(name, cwd, split string, here bool, command []string) int {
 	if targetCwd == "" {
 		targetCwd = created.Cwd
 	}
-	return OpenInRexOrHere(AttachCommand(created.Address), "hc:"+label, targetCwd, split, here)
+	return OpenInRexOrHere(AttachCommand(created.Address), "hc:"+label, targetCwd, split, "", here)
 }
 
 func WatchLaunch(split string, here, noScreen bool) int {
-	return OpenInRexOrHere(WatchCommand(noScreen), "hc:watch", "", split, here)
+	return OpenInRexOrHere(WatchCommand(noScreen), "hc:watch", "", split, "", here)
 }

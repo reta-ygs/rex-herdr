@@ -152,6 +152,7 @@ func cmdWatchLaunch(argv []string) int {
 func cmdPick(argv []string) int {
 	fs := flag.NewFlagSet("hc-rex pick", flag.ContinueOnError)
 	split := fs.String("split", "", "Open in a split relative to the focused Rex block (right|left|above|below)")
+	block := fs.String("block", "", "Anchor Rex block ID when using --split")
 	here := fs.Bool("here", false, "Attach in the current terminal")
 	if err := fs.Parse(argv); err != nil {
 		if err == flag.ErrHelp {
@@ -163,7 +164,7 @@ func cmdPick(argv []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	return herdr.Pick(*split, *here)
+	return herdr.Pick(*split, *block, *here)
 }
 
 func cmdNew(argv []string) int {

@@ -11,6 +11,7 @@ import (
 
 	rexherdr "github.com/reta-ygs/rex-herdr"
 	"github.com/reta-ygs/rex-herdr/internal/herdr"
+	"github.com/reta-ygs/rex-herdr/internal/syncer"
 	"github.com/reta-ygs/rex-herdr/internal/worktree"
 )
 
@@ -114,6 +115,20 @@ func cmdWatch(argv []string) int {
 		return 2
 	}
 	return herdr.Watch(*noScreen)
+}
+
+func cmdSync(argv []string) int {
+	fs := flag.NewFlagSet("hc-rex-sync", flag.ContinueOnError)
+	once := fs.Bool("once", false, "Run a single reconciliation pass and exit")
+	interval := fs.Float64("interval", 2.0, "Polling interval in seconds")
+	asJSON := fs.Bool("json", false, "Print JSON summary (primarily with --once)")
+	if err := fs.Parse(argv); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	return syncer.Run(*once, *interval, *asJSON)
 }
 
 func cmdWatchLaunch(argv []string) int {
@@ -386,6 +401,7 @@ Subcommands:
   pick         Pick a live herdr-core terminal with fzf and attach via Rex
   attach       Attach to a herdr-core terminal with OSC 7501 status forwarding
   watch        Open the herdr-core OSC 7501 status watch dashboard
+  sync         Mirror live herdr-core terminals into Rex sessions by repo/worktree
   new          Start a new herdr-core terminal and attach via Rex
   wt-resolve   Resolve the main git repository for the focused tab
   wt-repos     List git repositories under ~/workspace
@@ -407,6 +423,8 @@ func main() {
 		os.Exit(cmdAttach(argv))
 	case "hc-rex-watch":
 		os.Exit(cmdWatch(argv))
+	case "hc-rex-sync":
+		os.Exit(cmdSync(argv))
 	}
 
 	if len(argv) == 0 || strings.HasPrefix(argv[0], "-") {
@@ -429,6 +447,8 @@ func main() {
 		os.Exit(cmdAttach(rest))
 	case "watch":
 		os.Exit(cmdWatchLaunch(rest))
+	case "sync":
+		os.Exit(cmdSync(rest))
 	case "new":
 		os.Exit(cmdNew(rest))
 	case "wt-repos":

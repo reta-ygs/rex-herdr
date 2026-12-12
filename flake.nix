@@ -51,6 +51,7 @@
             postInstall = ''
               ln -s hc-rex "$out/bin/hc-rex-attach"
               ln -s hc-rex "$out/bin/hc-rex-watch"
+              ln -s hc-rex "$out/bin/hc-rex-sync"
               install -Dm644 lua/rex_herdr.lua "$out/share/rex/rex_herdr.lua"
             '';
             meta = with pkgs.lib; {

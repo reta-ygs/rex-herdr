@@ -1,0 +1,86 @@
+package worktree
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func initTestRepo(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-b", "main")
+	run("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init")
+	return resolvePath(dir)
+}
+
+func TestResolveRepoInfoMainAndWorktree(t *testing.T) {
+	tmp := t.TempDir()
+	mainRepo := initTestRepo(t, filepath.Join(tmp, "sample-repo"))
+	subDir := filepath.Join(mainRepo, "nested")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := ResolveRepoInfo(subDir)
+	if err != nil {
+		t.Fatalf("ResolveRepoInfo(subDir) failed: %v", err)
+	}
+	if info.Name != "sample-repo" || info.Path != mainRepo || info.Branch != "main" || info.FromWorktree {
+		t.Fatalf("unexpected main repo info: %+v", info)
+	}
+
+	wtPath := filepath.Join(tmp, "worktrees", "sample-repo", "feat-demo")
+	cmd := exec.Command("git", "-C", mainRepo, "worktree", "add", "-b", "feat/demo", wtPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add failed: %v\n%s", err, out)
+	}
+	wtSub := filepath.Join(wtPath, "sub")
+	if err := os.MkdirAll(wtSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	wtInfo, err := ResolveRepoInfo(wtSub)
+	if err != nil {
+		t.Fatalf("ResolveRepoInfo(wtSub) failed: %v", err)
+	}
+	if wtInfo.Name != "sample-repo" || wtInfo.Path != mainRepo || !wtInfo.FromWorktree {
+		t.Fatalf("unexpected worktree repo info: %+v", wtInfo)
+	}
+
+	uriCwd := NormalizeCwdArg("file://localhost" + wtPath)
+	if uriCwd != resolvePath(wtPath) {
+		t.Fatalf("NormalizeCwdArg(file://) = %q, want %q", uriCwd, resolvePath(wtPath))
+	}
+
+	nonGit := filepath.Join(tmp, "non-git")
+	if err := os.MkdirAll(nonGit, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveRepoInfo(nonGit); err == nil {
+		t.Fatal("expected ResolveRepoInfo to fail for non-git directory")
+	}
+}
+
+func TestSanitizeHCName(t *testing.T) {
+	cases := map[string]string{
+		"dotfiles-feat/demo": "dotfiles-feat-demo",
+		"t12":                "wt-t12",
+		"///":                "wt",
+		"A_B.C":              "a_b.c",
+	}
+	for in, want := range cases {
+		if got := SanitizeHCName(in); got != want {
+			t.Fatalf("SanitizeHCName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

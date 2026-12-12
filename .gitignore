@@ -1,0 +1,5 @@
+/hc-rex
+/result
+/result-*
+*.test
+coverage.out

@@ -182,7 +182,7 @@ func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock string, here b
 		}
 		return 0
 	}
-	rexArgs := []string{"run", "--label", label}
+	rexArgs := []string{"run", "--json", "--label", label}
 	if split != "" {
 		rexArgs = append(rexArgs, "--split", split)
 		if anchorBlock != "" {
@@ -195,11 +195,32 @@ func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock string, here b
 	rexArgs = append(rexArgs, "--")
 	rexArgs = append(rexArgs, cmd...)
 	c := exec.Command("rex", rexArgs...)
+	var stdout bytes.Buffer
 	c.Stdin = os.Stdin
-	c.Stdout = os.Stdout
+	c.Stdout = &stdout
 	c.Stderr = os.Stderr
 	if err := c.Run(); err != nil {
 		return exitCode(err)
+	}
+	if split == "" {
+		var res struct {
+			SessionID string `json:"session_id"`
+			WindowID  string `json:"window_id"`
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &res); err == nil && res.WindowID != "" {
+			sid := res.SessionID
+			if sid == "" {
+				sid = os.Getenv("REX_SESSION")
+			}
+			if sid != "" {
+				payload, _ := json.Marshal(map[string]string{
+					"session_id": sid,
+					"window_id":  res.WindowID,
+					"label":      label,
+				})
+				_ = exec.Command("rex", "--autostart=false", "api", "call", "session.set_window_label", string(payload)).Run()
+			}
+		}
 	}
 	return 0
 }
@@ -769,7 +790,7 @@ func Pick(split, anchorBlock string, here bool) int {
 	if !ok {
 		return 1
 	}
-	return OpenInRexOrHere(AttachCommand(chosenAddr), "hc:"+chosen.DisplayName(), chosen.Cwd, split, anchorBlock, here)
+	return OpenInRexOrHere(AttachCommand(chosenAddr), fmt.Sprintf("%s [%s]", chosen.DisplayName(), chosenAddr), chosen.Cwd, split, anchorBlock, here)
 }
 
 func NewTerminal(name, cwd, split string, here bool, command []string) int {
@@ -814,7 +835,7 @@ func NewTerminal(name, cwd, split string, here bool, command []string) int {
 	if targetCwd == "" {
 		targetCwd = created.Cwd
 	}
-	return OpenInRexOrHere(AttachCommand(created.Address), "hc:"+label, targetCwd, split, "", here)
+	return OpenInRexOrHere(AttachCommand(created.Address), fmt.Sprintf("%s [%s]", label, created.Address), targetCwd, split, "", here)
 }
 
 func WatchLaunch(split string, here, noScreen bool) int {

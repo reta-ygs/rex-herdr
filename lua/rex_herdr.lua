@@ -463,7 +463,7 @@ function M.setup(opts)
       return nil
     end
     local addr = tostring(terminal.address)
-    return M.open_block(ctx, "hc:" .. display_name(terminal), attach_command(addr), terminal.cwd, mode)
+    return M.open_block(ctx, display_name(terminal) .. " [" .. addr .. "]", attach_command(addr), terminal.cwd, mode)
   end
 
   local function pick_launch_command()
@@ -560,7 +560,7 @@ function M.setup(opts)
       end
       return M.open_block(
         ctx,
-        "hc:" .. display_name(decoded),
+        display_name(decoded) .. " [" .. tostring(decoded.address) .. "]",
         attach_command(tostring(decoded.address)),
         decoded.cwd,
         "float"
@@ -649,9 +649,14 @@ function M.setup(opts)
       if not created or not created.address then
         error("unexpected hc-rex wt-new output", 0)
       end
+      local wt_name = created.worktree and created.worktree:match("([^/]+)$") or nil
+      local win_label = display_name(created) .. " [" .. tostring(created.address) .. "]"
+      if wt_name and wt_name ~= "" then
+        win_label = wt_name .. ": " .. win_label
+      end
       return M.open_block(
         ctx,
-        "hc:" .. display_name(created),
+        win_label,
         attach_command(tostring(created.address)),
         created.cwd,
         "window"

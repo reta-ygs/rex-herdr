@@ -36,3 +36,11 @@ func TestFormat7501ClearAndInvalid(t *testing.T) {
 		t.Fatalf("expected bogus state to fall back to idle, got %q", fallback)
 	}
 }
+
+func TestFormat777(t *testing.T) {
+	got := Format777("antigravity; tab\n1", "Approve:\x1b[31m git push\x07")
+	want := "\x1b]777;notify;antigravity tab 1;Approve:[31m git push\x1b\\"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

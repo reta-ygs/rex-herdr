@@ -279,14 +279,17 @@ func Attach(terminal string, observe bool, history *int) int {
 	defer sink.Close()
 
 	var (
-		mu          sync.Mutex
-		lastPayload string
-		stopCh      = make(chan struct{})
-		evCmd       *exec.Cmd
+		mu            sync.Mutex
+		lastPayload   string
+		lastNotifyKey string
+		stopCh        = make(chan struct{})
+		evCmd         *exec.Cmd
 	)
 
-	emit := func(st *Status, label string) {
+	emit := func(st *Status, label string, notify bool) {
 		var payload string
+		var notifyPayload string
+		var notifyKey string
 		if st != nil && osc.IsValidState(st.State) {
 			app := st.App
 			if app == "" {
@@ -304,6 +307,26 @@ func Attach(terminal string, observe bool, history *int) int {
 				Title:    title,
 				Msg:      st.Msg,
 			})
+			if st.State == "blocked" || st.State == "error" {
+				body := st.Msg
+				if body == "" {
+					if st.State == "blocked" && st.Kind != "" {
+						body = fmt.Sprintf("Waiting for %s", st.Kind)
+					} else if st.State == "blocked" {
+						body = "Waiting for input"
+					} else {
+						body = "Error"
+					}
+				}
+				notifyTitle := title
+				if app != "" && app != "herdr" && !strings.Contains(strings.ToLower(notifyTitle), strings.ToLower(app)) {
+					notifyTitle = app + ": " + notifyTitle
+				}
+				notifyKey = st.State + "|" + st.Kind + "|" + body
+				if notify {
+					notifyPayload = osc.Format777(notifyTitle, body)
+				}
+			}
 		} else {
 			payload = osc.Format7501(osc.Params{State: "clear"})
 		}
@@ -312,6 +335,14 @@ func Attach(terminal string, observe bool, history *int) int {
 		if payload != lastPayload {
 			sink.WriteString(payload)
 			lastPayload = payload
+		}
+		if notifyKey == "" {
+			lastNotifyKey = ""
+		} else if notifyPayload != "" && notifyKey != lastNotifyKey {
+			sink.WriteString(notifyPayload)
+			lastNotifyKey = notifyKey
+		} else if !notify {
+			lastNotifyKey = notifyKey
 		}
 	}
 
@@ -339,7 +370,7 @@ func Attach(terminal string, observe bool, history *int) int {
 				if env.Terminals != nil {
 					for _, t := range env.Terminals {
 						label = t.DisplayName()
-						emit(t.EffectiveStatus(), label)
+						emit(t.EffectiveStatus(), label, false)
 					}
 					continue
 				}
@@ -356,10 +387,10 @@ func Attach(terminal string, observe bool, history *int) int {
 						if data.Status != nil && data.Status.State != "" {
 							st = data.Status
 						}
-						emit(st, label)
+						emit(st, label, true)
 					}
 				case "finished", "removed":
-					emit(nil, label)
+					emit(nil, label, false)
 				}
 			}
 		}()

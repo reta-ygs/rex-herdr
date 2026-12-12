@@ -111,6 +111,34 @@ func Format7501(p Params) string {
 	return "\x1b]7501;" + strings.Join(parts, ":") + "\x1b\\"
 }
 
+func sanitizeOSC777Text(value string) string {
+	var b strings.Builder
+	for _, r := range value {
+		switch {
+		case r == ';' || r == '\r' || r == '\n' || r == '\t':
+			b.WriteByte(' ')
+		case r < 0x20 || r == 0x7f:
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+// Format777 formats an OSC 777 desktop notification sequence recognized by Rex.
+func Format777(title, body string) string {
+	t := sanitizeOSC777Text(title)
+	b := sanitizeOSC777Text(body)
+	if t == "" {
+		t = "herdr"
+	}
+	if b == "" {
+		b = "Waiting for input"
+	}
+	return "\x1b]777;notify;" + t + ";" + b + "\x1b\\"
+}
+
 // Sink writes OSC sequences and optional terminal output safely from multiple goroutines.
 type Sink struct {
 	mu    sync.Mutex

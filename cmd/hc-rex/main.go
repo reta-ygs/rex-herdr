@@ -153,6 +153,7 @@ func cmdPick(argv []string) int {
 	fs := flag.NewFlagSet("hc-rex pick", flag.ContinueOnError)
 	split := fs.String("split", "", "Open in a split relative to the focused Rex block (right|left|above|below)")
 	block := fs.String("block", "", "Anchor Rex block ID when using --split")
+	session := fs.String("session", "", "Target Rex session ID")
 	here := fs.Bool("here", false, "Attach in the current terminal")
 	if err := fs.Parse(argv); err != nil {
 		if err == flag.ErrHelp {
@@ -164,7 +165,7 @@ func cmdPick(argv []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	return herdr.Pick(*split, *block, *here)
+	return herdr.Pick(*split, *block, *session, *here)
 }
 
 func cmdNew(argv []string) int {
@@ -173,6 +174,7 @@ func cmdNew(argv []string) int {
 	name := fs.String("name", "", "Terminal name in herdr-core")
 	cwd := fs.String("cwd", "", "Working directory")
 	split := fs.String("split", "", "Open in a split relative to the focused Rex block (right|left|above|below)")
+	session := fs.String("session", "", "Target Rex session ID")
 	here := fs.Bool("here", false, "Attach in the current terminal")
 	if err := fs.Parse(before); err != nil {
 		if err == flag.ErrHelp {
@@ -185,7 +187,7 @@ func cmdNew(argv []string) int {
 		return 2
 	}
 	command := append(fs.Args(), after...)
-	return herdr.NewTerminal(*name, *cwd, *split, *here, command)
+	return herdr.NewTerminal(*name, *cwd, *split, *session, *here, command)
 }
 
 func cmdWtRepos(argv []string) int {
@@ -310,6 +312,7 @@ func cmdWtNew(argv []string) int {
 	fs.Var(&fromPIDs, "from-pid", "Process ID in the focused tab")
 	fs.Var(&fromCwds, "from-cwd", "Working directory in the focused tab")
 	split := fs.String("split", "", "Open in a split relative to the focused Rex block (right|left|above|below)")
+	session := fs.String("session", "", "Target Rex session ID")
 	here := fs.Bool("here", false, "Attach in the current terminal")
 	asJSON := fs.Bool("json", false, "Create only and output JSON without attaching")
 	if err := fs.Parse(before); err != nil {
@@ -336,16 +339,17 @@ func cmdWtNew(argv []string) int {
 	}
 	command := append(extraCmd, after...)
 	return worktree.Create(worktree.CreateOptions{
-		Repo:     repo,
-		Branch:   branch,
-		Name:     *name,
-		Base:     *base,
-		FromPIDs: fromPIDs,
-		FromCwds: fromCwds,
-		Split:    *split,
-		Here:     *here,
-		JSON:     *asJSON,
-		Command:  command,
+		Repo:      repo,
+		Branch:    branch,
+		Name:      *name,
+		Base:      *base,
+		FromPIDs:  fromPIDs,
+		FromCwds:  fromCwds,
+		Split:     *split,
+		SessionID: *session,
+		Here:      *here,
+		JSON:      *asJSON,
+		Command:   command,
 	})
 }
 

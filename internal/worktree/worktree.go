@@ -512,16 +512,17 @@ func pickCommandInteractive() ([]string, bool) {
 }
 
 type CreateOptions struct {
-	Repo     string
-	Branch   string
-	Name     string
-	Base     string
-	FromPIDs []int
-	FromCwds []string
-	Split    string
-	Here     bool
-	JSON     bool
-	Command  []string
+	Repo      string
+	Branch    string
+	Name      string
+	Base      string
+	FromPIDs  []int
+	FromCwds  []string
+	Split     string
+	SessionID string
+	Here      bool
+	JSON      bool
+	Command   []string
 }
 
 func Create(opts CreateOptions) int {
@@ -668,7 +669,7 @@ func Create(opts CreateOptions) int {
 		return 0
 	}
 	winLabel := fmt.Sprintf("%s: %s [%s]", wtDirName, termName, created.Address)
-	return herdr.OpenInRexOrHere(herdr.AttachCommand(created.Address), winLabel, wtPath, opts.Split, "", opts.Here)
+	return herdr.OpenInRexOrHere(herdr.AttachCommand(created.Address), winLabel, wtPath, opts.Split, "", opts.SessionID, opts.Here)
 }
 
 type RemoveOptions struct {

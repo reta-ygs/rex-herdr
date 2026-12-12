@@ -446,10 +446,14 @@ function M.setup(opts)
   local function attach_flow(ctx, mode, prompt)
     if not has_exec_session() then
       local cmd = { "hc-rex", "pick" }
+      local ok_sid, sid = pcall(resolve_session_id, ctx)
+      if ok_sid and sid and sid ~= "" then
+        table.insert(cmd, "--session")
+        table.insert(cmd, sid)
+      end
       if mode == "split" then
         table.insert(cmd, "--split")
         table.insert(cmd, "right")
-        local ok_sid, sid = pcall(resolve_session_id, ctx)
         local bid = ok_sid and resolve_focused_block_id(ctx, sid) or nil
         if bid and bid ~= "" then
           table.insert(cmd, "--block")
@@ -608,6 +612,11 @@ function M.setup(opts)
       local pids, cwds = inspect_focused_block(ctx)
       if not has_exec_session() then
         local cmd = { "hc-rex", "wt-new" }
+        local ok_sid, sid = pcall(resolve_session_id, ctx)
+        if ok_sid and sid and sid ~= "" then
+          table.insert(cmd, "--session")
+          table.insert(cmd, sid)
+        end
         append_source_args(cmd, pids, cwds)
         return M.open_block(ctx, "hc:wt-new", cmd, nil, "float")
       end

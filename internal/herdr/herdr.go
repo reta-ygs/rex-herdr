@@ -163,7 +163,7 @@ func InRex() bool {
 	return err == nil
 }
 
-func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock string, here bool) int {
+func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock, sessionID string, here bool) int {
 	if len(cmd) == 0 {
 		return 1
 	}
@@ -182,7 +182,39 @@ func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock string, here b
 		}
 		return 0
 	}
+	if sessionID == "" {
+		sessionID = os.Getenv("REX_SESSION")
+	}
+	// When opening a new window and we know the session ID, call session.new_window directly
+	// so window_label and block.label are set atomically with [addr] before hc-rex-sync runs.
+	if split == "" && sessionID != "" {
+		options := map[string]any{"command": cmd}
+		if cwd != "" {
+			options["cwd"] = cwd
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"session_id":   sessionID,
+			"window_label": label,
+			"focus":        true,
+			"layout": map[string]any{
+				"block": map[string]any{
+					"flavor":  "com.superlogical.terminal.shell",
+					"label":   label,
+					"options": options,
+				},
+			},
+		})
+		c := exec.Command("rex", "--autostart=false", "api", "call", "session.new_window", string(payload))
+		c.Stdin = os.Stdin
+		c.Stderr = os.Stderr
+		if err := c.Run(); err == nil {
+			return 0
+		}
+	}
 	rexArgs := []string{"run", "--json", "--label", label}
+	if sessionID != "" {
+		rexArgs = append(rexArgs, "--session", sessionID)
+	}
 	if split != "" {
 		rexArgs = append(rexArgs, "--split", split)
 		if anchorBlock != "" {
@@ -201,26 +233,6 @@ func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock string, here b
 	c.Stderr = os.Stderr
 	if err := c.Run(); err != nil {
 		return exitCode(err)
-	}
-	if split == "" {
-		var res struct {
-			SessionID string `json:"session_id"`
-			WindowID  string `json:"window_id"`
-		}
-		if err := json.Unmarshal(stdout.Bytes(), &res); err == nil && res.WindowID != "" {
-			sid := res.SessionID
-			if sid == "" {
-				sid = os.Getenv("REX_SESSION")
-			}
-			if sid != "" {
-				payload, _ := json.Marshal(map[string]string{
-					"session_id": sid,
-					"window_id":  res.WindowID,
-					"label":      label,
-				})
-				_ = exec.Command("rex", "--autostart=false", "api", "call", "session.set_window_label", string(payload)).Run()
-			}
-		}
 	}
 	return 0
 }
@@ -753,7 +765,7 @@ func Watch(noScreen bool) int {
 	return 0
 }
 
-func Pick(split, anchorBlock string, here bool) int {
+func Pick(split, anchorBlock, sessionID string, here bool) int {
 	terms, err := ListTerminals()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
@@ -790,10 +802,10 @@ func Pick(split, anchorBlock string, here bool) int {
 	if !ok {
 		return 1
 	}
-	return OpenInRexOrHere(AttachCommand(chosenAddr), fmt.Sprintf("%s [%s]", chosen.DisplayName(), chosenAddr), chosen.Cwd, split, anchorBlock, here)
+	return OpenInRexOrHere(AttachCommand(chosenAddr), fmt.Sprintf("%s [%s]", chosen.DisplayName(), chosenAddr), chosen.Cwd, split, anchorBlock, sessionID, here)
 }
 
-func NewTerminal(name, cwd, split string, here bool, command []string) int {
+func NewTerminal(name, cwd, split, sessionID string, here bool, command []string) int {
 	if len(command) == 0 {
 		shell := os.Getenv("SHELL")
 		if shell == "" {
@@ -835,9 +847,9 @@ func NewTerminal(name, cwd, split string, here bool, command []string) int {
 	if targetCwd == "" {
 		targetCwd = created.Cwd
 	}
-	return OpenInRexOrHere(AttachCommand(created.Address), fmt.Sprintf("%s [%s]", label, created.Address), targetCwd, split, "", here)
+	return OpenInRexOrHere(AttachCommand(created.Address), fmt.Sprintf("%s [%s]", label, created.Address), targetCwd, split, "", sessionID, here)
 }
 
 func WatchLaunch(split string, here, noScreen bool) int {
-	return OpenInRexOrHere(WatchCommand(noScreen), "hc:watch", "", split, "", here)
+	return OpenInRexOrHere(WatchCommand(noScreen), "hc:watch", "", split, "", "", here)
 }

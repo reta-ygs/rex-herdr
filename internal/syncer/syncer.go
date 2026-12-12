@@ -350,9 +350,34 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 					}
 					wid, _ := wm["window_id"].(string)
 					wlabel, _ := wm["label"].(string)
-					m := syncWindowAddrRe.FindStringSubmatch(wlabel)
-					if len(m) == 2 && wid != "" {
-						addr := m[1]
+					addr := ""
+					if m := syncWindowAddrRe.FindStringSubmatch(wlabel); len(m) == 2 {
+						addr = m[1]
+					} else if rawLayers, ok := wm["layers"].([]any); ok {
+						for _, lItem := range rawLayers {
+							lm, ok := lItem.(map[string]any)
+							if !ok {
+								continue
+							}
+							if rawBlocks, ok := lm["blocks"].([]any); ok {
+								for _, bItem := range rawBlocks {
+									bm, ok := bItem.(map[string]any)
+									if !ok {
+										continue
+									}
+									blabel, _ := bm["label"].(string)
+									if m := syncWindowAddrRe.FindStringSubmatch(blabel); len(m) == 2 {
+										addr = m[1]
+										break
+									}
+								}
+							}
+							if addr != "" {
+								break
+							}
+						}
+					}
+					if addr != "" && wid != "" {
 						existingWindows[addr] = existingWindow{SessionID: sid, WindowID: wid, Label: wlabel}
 						hcCount++
 					} else {

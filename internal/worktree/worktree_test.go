@@ -69,6 +69,21 @@ func TestResolveRepoInfoMainAndWorktree(t *testing.T) {
 	if _, err := ResolveRepoInfo(nonGit); err == nil {
 		t.Fatal("expected ResolveRepoInfo to fail for non-git directory")
 	}
+
+	t.Setenv("HERDR_WORKTREE_ROOT", filepath.Join(tmp, "worktrees"))
+	entry, err := ResolveWorktreeEntry(wtSub)
+	if err != nil {
+		t.Fatalf("ResolveWorktreeEntry(wtSub) failed: %v", err)
+	}
+	if entry.ID != "sample-repo/feat-demo" || entry.MainRepo != mainRepo || entry.Branch != "feat/demo" || entry.Dirty {
+		t.Fatalf("unexpected worktree entry: %+v", entry)
+	}
+	if _, err := ResolveWorktreeEntry(mainRepo); err == nil {
+		t.Fatal("expected ResolveWorktreeEntry to reject main repo")
+	}
+	if _, err := ResolveWorktreeEntry(nonGit); err == nil {
+		t.Fatal("expected ResolveWorktreeEntry to reject non-git dir")
+	}
 }
 
 func TestSanitizeHCName(t *testing.T) {

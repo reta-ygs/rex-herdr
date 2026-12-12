@@ -585,78 +585,24 @@ function M.setup(opts)
 
   rex.action({
     name = "herdr_worktree_remove",
-    title = "Herdr: Remove Worktree & Stop Session",
+    title = "Herdr: Remove Current Worktree & Stop Session",
     run = function(ctx)
+      local pids, cwds = inspect_focused_block(ctx)
       if not has_exec_session() then
-        return M.open_block(ctx, "hc:wt-rm", { "hc-rex", "wt-rm" }, nil, "window")
+        local cmd = { "hc-rex", "wt-rm" }
+        append_source_args(cmd, pids, cwds)
+        return M.open_block(ctx, "hc:wt-rm", cmd, nil, "window")
       end
       if not has_session_command("hc-rex") then
         error("hc-rex is not installed on the target host", 0)
       end
-      local data = exec_session_json({ "hc-rex", "wt-list", "--json" }, 15)
-      local worktrees = data.worktrees or {}
-      if #worktrees == 0 then
-        error("no herdr worktrees found", 0)
+
+      local resolve_cmd = { "hc-rex", "wt-resolve", "--worktree", "--json" }
+      append_source_args(resolve_cmd, pids, cwds)
+      local wt = exec_session_json(resolve_cmd, 15)
+      if not wt or not wt.worktree or wt.worktree == "" then
+        error("current tab is not in a herdr worktree", 0)
       end
-
-      local by_path = {}
-      local wt_items = {}
-      for _, wt in ipairs(worktrees) do
-        by_path[wt.worktree] = wt
-        local detail_parts = {}
-        if wt.branch and wt.branch ~= "" then
-          table.insert(detail_parts, "branch: " .. wt.branch)
-        else
-          table.insert(detail_parts, "detached")
-        end
-        local terms = wt.terminals or {}
-        if #terms > 0 then
-          local term_labels = {}
-          for _, t in ipairs(terms) do
-            local s = tostring(t.address or "")
-            if t.status and t.status ~= "" then
-              s = s .. "(" .. t.status .. ")"
-            end
-            table.insert(term_labels, s)
-          end
-          table.insert(detail_parts, "terms: " .. table.concat(term_labels, ", "))
-        else
-          table.insert(detail_parts, "no live terminals")
-        end
-        if wt.dirty then
-          table.insert(detail_parts, "DIRTY")
-        end
-
-        local tag = "idle"
-        if wt.dirty then
-          tag = "dirty"
-        elseif #terms > 0 then
-          local best_rank = 99
-          for _, t in ipairs(terms) do
-            local r = status_rank(t.status)
-            if r < best_rank then
-              best_rank = r
-              tag = (t.status and t.status ~= "") and t.status or "live"
-            end
-          end
-        end
-
-        table.insert(wt_items, {
-          id = wt.worktree,
-          text = wt.id,
-          detail = table.concat(detail_parts, " | "),
-          tag = tag,
-        })
-      end
-
-      local chosen_wt_path = rex.ui.pick({
-        prompt = "Select worktree to remove & stop session(s)",
-        items = wt_items,
-      })
-      if not chosen_wt_path or chosen_wt_path == "" then
-        return nil
-      end
-      local wt = by_path[chosen_wt_path]
 
       local confirm_items
       if wt.dirty then

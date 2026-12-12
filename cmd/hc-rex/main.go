@@ -220,6 +220,7 @@ func cmdWtResolve(argv []string) int {
 	var fromCwds strSliceFlag
 	fs.Var(&fromPIDs, "from-pid", "Process ID in the focused tab")
 	fs.Var(&fromCwds, "from-cwd", "Working directory in the focused tab")
+	asWorktree := fs.Bool("worktree", false, "Resolve the managed herdr worktree of the focused tab instead of the main repo")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	if err := fs.Parse(argv); err != nil {
 		if err == flag.ErrHelp {
@@ -231,6 +232,19 @@ func cmdWtResolve(argv []string) int {
 	if sourceCwd == "" {
 		fmt.Fprintln(os.Stderr, "failed to determine current tab working directory")
 		return 1
+	}
+	if *asWorktree {
+		entry, err := worktree.ResolveWorktreeEntry(sourceCwd)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if *asJSON {
+			_ = json.NewEncoder(os.Stdout).Encode(entry)
+			return 0
+		}
+		fmt.Printf("%s\t%s\n", entry.ID, entry.Worktree)
+		return 0
 	}
 	info, err := worktree.ResolveRepoInfo(sourceCwd)
 	if err != nil {
@@ -336,6 +350,10 @@ func cmdWtNew(argv []string) int {
 
 func cmdWtRm(argv []string) int {
 	fs := flag.NewFlagSet("hc-rex wt-rm", flag.ContinueOnError)
+	var fromPIDs intSliceFlag
+	var fromCwds strSliceFlag
+	fs.Var(&fromPIDs, "from-pid", "Process ID in the focused tab")
+	fs.Var(&fromCwds, "from-cwd", "Working directory in the focused tab")
 	force := fs.Bool("force", false, "Remove even if the worktree has uncommitted changes")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	if err := fs.Parse(argv); err != nil {
@@ -350,6 +368,8 @@ func cmdWtRm(argv []string) int {
 	}
 	return worktree.Remove(worktree.RemoveOptions{
 		Worktree: wtArg,
+		FromPIDs: fromPIDs,
+		FromCwds: fromCwds,
 		Force:    *force,
 		JSON:     *asJSON,
 	})

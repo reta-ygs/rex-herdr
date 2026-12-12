@@ -316,6 +316,79 @@ func DiscoverRepos() []RepoInfo {
 	return repos
 }
 
+func buildWorktreeEntry(wtResolved string, terms []herdr.Terminal) (Entry, error) {
+	wtRoot := DefaultWorktreeRoot()
+	if wtResolved == wtRoot || !PathIsWithin(wtResolved, wtRoot) {
+		return Entry{}, fmt.Errorf("current tab is not in a herdr worktree (under %s): %s", wtRoot, wtResolved)
+	}
+	if _, err := os.Stat(filepath.Join(wtResolved, ".git")); err != nil {
+		return Entry{}, fmt.Errorf("not a git worktree: %s", wtResolved)
+	}
+	mainRepo := MainRepoFromWorktree(wtResolved)
+	if mainRepo == "" || mainRepo == wtResolved {
+		return Entry{}, fmt.Errorf("current tab is in the main repository, not a worktree: %s", wtResolved)
+	}
+	rel, err := filepath.Rel(wtRoot, wtResolved)
+	if err != nil {
+		return Entry{}, err
+	}
+	relSlash := filepath.ToSlash(rel)
+	parts := strings.Split(relSlash, "/")
+	repoName := filepath.Base(mainRepo)
+	wtName := filepath.Base(wtResolved)
+	if len(parts) >= 2 {
+		repoName = parts[0]
+		wtName = parts[len(parts)-1]
+	}
+
+	branchOut, _, branchErr := runGit(wtResolved, "branch", "--show-current")
+	branch := ""
+	if branchErr == nil {
+		branch = strings.TrimSpace(branchOut)
+	}
+	statusOut, _, statusErr := runGit(wtResolved, "status", "--porcelain")
+	dirty := statusErr == nil && strings.TrimSpace(statusOut) != ""
+
+	matched := make([]TerminalRef, 0)
+	for _, t := range terms {
+		if t.Cwd == "" {
+			continue
+		}
+		if PathIsWithin(t.Cwd, wtResolved) {
+			st := ""
+			if eff := t.EffectiveStatus(); eff != nil {
+				st = eff.State
+			}
+			matched = append(matched, TerminalRef{
+				Address: t.Address,
+				Name:    t.DisplayName(),
+				Status:  st,
+			})
+		}
+	}
+
+	return Entry{
+		ID:        repoName + "/" + wtName,
+		RepoName:  repoName,
+		Name:      wtName,
+		Worktree:  wtResolved,
+		MainRepo:  mainRepo,
+		Branch:    branch,
+		Dirty:     dirty,
+		Terminals: matched,
+	}, nil
+}
+
+func ResolveWorktreeEntry(sourceDir string) (Entry, error) {
+	topOut, _, err := runGit(sourceDir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return Entry{}, fmt.Errorf("current tab is not in a git worktree: %s", sourceDir)
+	}
+	wtResolved := resolvePath(strings.TrimSpace(topOut))
+	terms, _ := herdr.ListTerminals()
+	return buildWorktreeEntry(wtResolved, terms)
+}
+
 func ListWorktrees() []Entry {
 	wtRoot := DefaultWorktreeRoot()
 	repoDirs, err := os.ReadDir(wtRoot)
@@ -345,51 +418,12 @@ func ListWorktrees() []Entry {
 			if !wtDir.IsDir() || strings.HasPrefix(wtDir.Name(), ".") {
 				continue
 			}
-			wtFull := filepath.Join(repoBase, wtDir.Name())
-			if _, err := os.Stat(filepath.Join(wtFull, ".git")); err != nil {
+			wtResolved := resolvePath(filepath.Join(repoBase, wtDir.Name()))
+			entry, err := buildWorktreeEntry(wtResolved, terms)
+			if err != nil {
 				continue
 			}
-			wtResolved := resolvePath(wtFull)
-			mainRepo := MainRepoFromWorktree(wtResolved)
-			if mainRepo == "" {
-				continue
-			}
-			branchOut, _, branchErr := runGit(wtResolved, "branch", "--show-current")
-			branch := ""
-			if branchErr == nil {
-				branch = strings.TrimSpace(branchOut)
-			}
-			statusOut, _, statusErr := runGit(wtResolved, "status", "--porcelain")
-			dirty := statusErr == nil && strings.TrimSpace(statusOut) != ""
-
-			matched := make([]TerminalRef, 0)
-			for _, t := range terms {
-				if t.Cwd == "" {
-					continue
-				}
-				if PathIsWithin(t.Cwd, wtResolved) {
-					st := ""
-					if eff := t.EffectiveStatus(); eff != nil {
-						st = eff.State
-					}
-					matched = append(matched, TerminalRef{
-						Address: t.Address,
-						Name:    t.DisplayName(),
-						Status:  st,
-					})
-				}
-			}
-
-			results = append(results, Entry{
-				ID:        repoDir.Name() + "/" + wtDir.Name(),
-				RepoName:  repoDir.Name(),
-				Name:      wtDir.Name(),
-				Worktree:  wtResolved,
-				MainRepo:  mainRepo,
-				Branch:    branch,
-				Dirty:     dirty,
-				Terminals: matched,
-			})
+			results = append(results, entry)
 		}
 	}
 	return results
@@ -638,6 +672,8 @@ func Create(opts CreateOptions) int {
 
 type RemoveOptions struct {
 	Worktree string
+	FromPIDs []int
+	FromCwds []string
 	Force    bool
 	JSON     bool
 }
@@ -646,55 +682,35 @@ func Remove(opts RemoveOptions) int {
 	wtArg := opts.Worktree
 	force := opts.Force
 	if wtArg == "" {
-		wts := ListWorktrees()
-		if len(wts) == 0 {
-			fmt.Fprintln(os.Stderr, "no herdr worktrees found")
+		sourceCwd := ResolveSourceCwd(opts.FromPIDs, opts.FromCwds)
+		if sourceCwd == "" {
+			fmt.Fprintln(os.Stderr, "failed to determine current tab working directory")
 			return 1
 		}
-		byPath := make(map[string]Entry, len(wts))
-		lines := make([]string, 0, len(wts))
-		for _, wt := range wts {
-			byPath[wt.Worktree] = wt
-			dirtyS := "clean"
-			if wt.Dirty {
-				dirtyS = "DIRTY"
-			}
-			addrs := make([]string, 0, len(wt.Terminals))
-			for _, t := range wt.Terminals {
-				addrs = append(addrs, t.Address)
-			}
-			termsS := strings.Join(addrs, ",")
-			if termsS == "" {
-				termsS = "-"
-			}
-			br := wt.Branch
-			if br == "" {
-				br = "(detached)"
-			}
-			lines = append(lines, fmt.Sprintf("%s\t%s\t%s\t%s\t%s", wt.Worktree, wt.ID, br, dirtyS, termsS))
+		chosenWT, err := ResolveWorktreeEntry(sourceCwd)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
 		}
-		chosen, ok := herdr.FzfPick(lines, "remove worktree> ", "PATH\tWORKTREE\tBRANCH\tSTATE\tTERMS")
-		if !ok {
-			return 0
-		}
-		wtArg = chosen
-		chosenWT := byPath[wtArg]
-		if chosenWT.Dirty && !force {
-			confirm, ok := herdr.FzfPick([]string{
-				"cancel\tKeep worktree (has uncommitted changes)",
-				fmt.Sprintf("force\tDISCARD uncommitted changes, stop session(s) & remove %s", chosenWT.ID),
-			}, fmt.Sprintf("confirm %s> ", chosenWT.ID), "ACTION\tDESCRIPTION")
-			if !ok || confirm != "force" {
-				return 0
-			}
-			force = true
-		} else {
-			confirm, ok := herdr.FzfPick([]string{
-				fmt.Sprintf("remove\tStop session(s), remove %s & delete merged branch", chosenWT.ID),
-				"cancel\tDo nothing",
-			}, fmt.Sprintf("confirm %s> ", chosenWT.ID), "ACTION\tDESCRIPTION")
-			if !ok || confirm != "remove" {
-				return 0
+		wtArg = chosenWT.Worktree
+		if !opts.JSON {
+			if chosenWT.Dirty && !force {
+				confirm, ok := herdr.FzfPick([]string{
+					"cancel\tKeep worktree (has uncommitted changes)",
+					fmt.Sprintf("force\tDISCARD uncommitted changes, stop session(s) & remove %s", chosenWT.ID),
+				}, fmt.Sprintf("confirm %s> ", chosenWT.ID), "ACTION\tDESCRIPTION")
+				if !ok || confirm != "force" {
+					return 0
+				}
+				force = true
+			} else {
+				confirm, ok := herdr.FzfPick([]string{
+					fmt.Sprintf("remove\tStop session(s), remove %s & delete merged branch", chosenWT.ID),
+					"cancel\tDo nothing",
+				}, fmt.Sprintf("confirm %s> ", chosenWT.ID), "ACTION\tDESCRIPTION")
+				if !ok || confirm != "remove" {
+					return 0
+				}
 			}
 		}
 	}

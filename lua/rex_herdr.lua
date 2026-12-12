@@ -131,6 +131,22 @@ local function call_new_split(ctx, req)
   return res
 end
 
+local function call_new_layer(ctx, req)
+  if type(rex.session) == "table" and type(rex.session.new_layer) == "function" then
+    local res, err = rex.session.new_layer(req)
+    if not res then
+      error("session.new_layer failed: " .. tostring(err), 0)
+    end
+    return res
+  end
+  req.session_id = resolve_session_id(ctx)
+  local res, err = rex.call("session.new_layer", req)
+  if not res then
+    error("session.new_layer failed: " .. tostring(err), 0)
+  end
+  return res
+end
+
 function M.open_block(ctx, label, command, cwd, mode)
   local options = { command = command }
   if cwd and cwd ~= "" then
@@ -141,6 +157,18 @@ function M.open_block(ctx, label, command, cwd, mode)
     label = label,
     options = options,
   })
+
+  if mode == "float" then
+    local req = {
+      bounds = { 0.15, 0.2, 0.7, 0.5 },
+      focus = true,
+      layout = block_node,
+    }
+    if ctx and ctx.window_id and ctx.window_id ~= "" then
+      req.window_id = ctx.window_id
+    end
+    return call_new_layer(ctx, req)
+  end
 
   if mode == "split" then
     local req = {
@@ -591,7 +619,7 @@ function M.setup(opts)
       if not has_exec_session() then
         local cmd = { "hc-rex", "wt-rm" }
         append_source_args(cmd, pids, cwds)
-        return M.open_block(ctx, "hc:wt-rm", cmd, nil, "window")
+        return M.open_block(ctx, "hc:wt-rm", cmd, nil, "float")
       end
       if not has_session_command("hc-rex") then
         error("hc-rex is not installed on the target host", 0)

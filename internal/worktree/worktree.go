@@ -604,6 +604,64 @@ func pickBaseInteractive(repoPath string) (string, bool) {
 	return chosen, true
 }
 
+func pickWorktreeOrBranchInteractive(repoPath string) (branch string, existingWT *Entry, ok bool) {
+	byID := make(map[string]Entry)
+	seenBranch := make(map[string]bool)
+	lines := make([]string, 0, 16)
+
+	for _, wt := range ListWorktrees() {
+		if resolvePath(wt.MainRepo) != resolvePath(repoPath) {
+			continue
+		}
+		key := wt.Branch
+		if key == "" {
+			key = wt.Name
+		}
+		byID[key] = wt
+		seenBranch[key] = true
+
+		state := "clean"
+		if wt.Dirty {
+			state = "DIRTY"
+		}
+		addrs := make([]string, 0, len(wt.Terminals))
+		for _, t := range wt.Terminals {
+			addrs = append(addrs, t.Address)
+		}
+		termsS := strings.Join(addrs, ",")
+		if termsS == "" {
+			termsS = "no live term"
+		}
+		lines = append(lines, fmt.Sprintf("%s\t[worktree] %s (%s)", key, state, termsS))
+	}
+
+	if out, _, err := runGit(repoPath, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			br := strings.TrimSpace(line)
+			if br == "" || seenBranch[br] {
+				continue
+			}
+			seenBranch[br] = true
+			lines = append(lines, fmt.Sprintf("%s\t[branch]", br))
+		}
+	}
+
+	chosen, forceNew, picked := herdr.FzfPickOrQuery(
+		lines,
+		fmt.Sprintf("worktree (%s)> ", filepath.Base(repoPath)),
+		"Enter: open/create | Ctrl-N: create typed name | Esc: cancel",
+	)
+	if !picked {
+		return "", nil, false
+	}
+	if !forceNew {
+		if wt, exists := byID[chosen]; exists {
+			return chosen, &wt, true
+		}
+	}
+	return chosen, nil, true
+}
+
 func Create(opts CreateOptions) int {
 	interactive := opts.Branch == ""
 	var repoPath string
@@ -628,26 +686,15 @@ func Create(opts CreateOptions) int {
 		}
 	}
 
-	baseRef := strings.TrimSpace(opts.Base)
-	if baseRef == "" && interactive && !opts.JSON {
-		pickedBase, ok := pickBaseInteractive(repoPath)
+	branch := strings.TrimSpace(opts.Branch)
+	var pickedExisting *Entry
+	if opts.Branch == "" {
+		b, existing, ok := pickWorktreeOrBranchInteractive(repoPath)
 		if !ok {
 			return 0
 		}
-		baseRef = pickedBase
-	}
-	if baseRef == "" {
-		baseRef = DefaultBaseRef(repoPath)
-	}
-
-	branch := strings.TrimSpace(opts.Branch)
-	if opts.Branch == "" {
-		fmt.Printf("Branch name for new worktree (%s from %s): ", filepath.Base(repoPath), baseRef)
-		scanner := bufio.NewScanner(os.Stdin)
-		if !scanner.Scan() {
-			return 0
-		}
-		branch = strings.TrimSpace(scanner.Text())
+		branch = strings.TrimSpace(b)
+		pickedExisting = existing
 	}
 	if branch == "" {
 		if interactive {
@@ -657,17 +704,23 @@ func Create(opts CreateOptions) int {
 		return 1
 	}
 
-	if _, _, err := runGit(repoPath, "check-ref-format", "--branch", branch); err != nil {
-		fmt.Fprintf(os.Stderr, "invalid branch name: %s\n", branch)
-		return 1
-	}
-
 	wtDirName := strings.ReplaceAll(branch, "/", "-")
 	wtRoot := DefaultWorktreeRoot()
 	wtPath := resolvePath(filepath.Join(wtRoot, filepath.Base(repoPath), wtDirName))
+	if pickedExisting != nil {
+		wtPath = resolvePath(pickedExisting.Worktree)
+		wtDirName = pickedExisting.Name
+	}
 	if !PathIsWithin(wtPath, wtRoot) {
 		fmt.Fprintf(os.Stderr, "refusing to create worktree outside %s: %s\n", wtRoot, wtPath)
 		return 1
+	}
+
+	if pickedExisting == nil {
+		if _, _, err := runGit(repoPath, "check-ref-format", "--branch", branch); err != nil {
+			fmt.Fprintf(os.Stderr, "invalid branch name: %s\n", branch)
+			return 1
+		}
 	}
 
 	termName := opts.Name
@@ -722,6 +775,23 @@ func Create(opts CreateOptions) int {
 		}
 	}
 
+	_, _, refErr := runGit(repoPath, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	branchExists := refErr == nil
+
+	baseRef := strings.TrimSpace(opts.Base)
+	if !reusedWorktree && !branchExists {
+		if baseRef == "" && interactive && !opts.JSON {
+			pickedBase, ok := pickBaseInteractive(repoPath)
+			if !ok {
+				return 0
+			}
+			baseRef = pickedBase
+		}
+		if baseRef == "" {
+			baseRef = DefaultBaseRef(repoPath)
+		}
+	}
+
 	command := opts.Command
 	if len(command) == 0 && interactive && !opts.JSON {
 		picked, ok := pickCommandInteractive()
@@ -738,15 +808,12 @@ func Create(opts CreateOptions) int {
 		command = []string{shell}
 	}
 
-	branchExists := false
 	if !reusedWorktree {
 		if err := os.MkdirAll(filepath.Dir(wtPath), 0o755); err != nil {
 			fmt.Fprintf(os.Stderr, "failed to create parent directory: %v\n", err)
 			return 1
 		}
 
-		_, _, refErr := runGit(repoPath, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-		branchExists = refErr == nil
 		var addArgs []string
 		if branchExists {
 			addArgs = []string{"worktree", "add", wtPath, branch}

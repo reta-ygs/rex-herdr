@@ -325,6 +325,63 @@ func FzfPick(lines []string, prompt, header string) (string, bool) {
 	return s, true
 }
 
+// FzfPickOrQuery runs fzf with --print-query --expect=ctrl-n so the user can either
+// fuzzy-select an existing item or type a brand-new value to create.
+// Returns (chosenValue, forceNew, ok).
+func FzfPickOrQuery(lines []string, prompt, header string) (string, bool, bool) {
+	cmd := exec.Command(
+		"fzf",
+		"--print-query",
+		"--expect=ctrl-n",
+		"--prompt="+prompt,
+		"--delimiter=\t",
+		"--header="+header,
+	)
+	if len(lines) > 0 {
+		cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+	} else {
+		cmd.Stdin = strings.NewReader("")
+	}
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		// Exit code 1 means no match in list (user typed a new query); exit 130 means Esc/Ctrl-C.
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			return "", false, false
+		}
+	}
+	rawLines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
+	query := ""
+	key := ""
+	selection := ""
+	if len(rawLines) >= 1 {
+		query = strings.TrimSpace(rawLines[0])
+	}
+	if len(rawLines) >= 2 {
+		key = strings.TrimSpace(rawLines[1])
+	}
+	if len(rawLines) >= 3 {
+		selection = strings.TrimSpace(rawLines[2])
+	}
+	if key == "ctrl-n" {
+		if query == "" {
+			return "", false, false
+		}
+		return query, true, true
+	}
+	if selection != "" {
+		if idx := strings.IndexByte(selection, '\t'); idx >= 0 {
+			return selection[:idx], false, true
+		}
+		return selection, false, true
+	}
+	if query == "" {
+		return "", false, false
+	}
+	return query, true, true
+}
+
 func AttachBinary() string {
 	if p, err := exec.LookPath("hc-rex-attach"); err == nil {
 		return p

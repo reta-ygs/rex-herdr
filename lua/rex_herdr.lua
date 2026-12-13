@@ -473,13 +473,19 @@ function M.setup(opts)
         local cmd = { "hc-rex", "wt-new" }
         local ok_sid, sid = pcall(resolve_session_id, ctx)
         if ok_sid and sid and sid ~= "" then
-          table.insert(cmd, "--session")
-          table.insert(cmd, sid)
           local ok, attached = pcall(rex.call, "session.attach", { session_id = sid })
           if ok and attached and attached.client_id then
-            table.insert(cmd, "--client")
-            table.insert(cmd, attached.client_id)
+            cmd = {
+              "sh", "-c", [[
+case "$(hc-rex wt-new --help 2>&1)" in
+  *"  -client "*) set -- --client "$0" "$@" ;;
+esac
+exec hc-rex wt-new "$@"
+]], attached.client_id,
+            }
           end
+          table.insert(cmd, "--session")
+          table.insert(cmd, sid)
         end
         append_source_args(cmd, pids, cwds)
         return M.open_block(ctx, "hc:wt-new", cmd, nil, "float")
@@ -488,7 +494,13 @@ function M.setup(opts)
         error("hc-rex is not installed on the target host", 0)
       end
 
-      local resolve_cmd = { "hc-rex", "wt-resolve", "--json", "--fetch" }
+      local help = exec_on_session({ "sh", "-c", "hc-rex wt-resolve --help 2>&1 && hc-rex wt-new --help 2>&1" }, { timeout = 5 })
+      local can_fetch = help and help.ok and help.output:find("  -fetch\n", 1, true)
+        and help.output:find("  -no-fetch\n", 1, true)
+      local resolve_cmd = { "hc-rex", "wt-resolve", "--json" }
+      if can_fetch then
+        table.insert(resolve_cmd, "--fetch")
+      end
       append_source_args(resolve_cmd, pids, cwds)
       local repo = exec_session_json(resolve_cmd, 60)
       if not repo or not repo.path or repo.path == "" then
@@ -538,7 +550,10 @@ function M.setup(opts)
         return nil
       end
 
-      local cmd = { "hc-rex", "wt-new", "--json", "--no-fetch" }
+      local cmd = { "hc-rex", "wt-new", "--json" }
+      if can_fetch then
+        table.insert(cmd, "--no-fetch")
+      end
       if base_ref and base_ref ~= "" then
         table.insert(cmd, "--base")
         table.insert(cmd, base_ref)

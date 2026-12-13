@@ -135,12 +135,16 @@ func TestFetchBeforeListingBases(t *testing.T) {
 	dir := t.TempDir()
 	remote := initTestRepo(t, filepath.Join(dir, "remote"))
 	local := initTestRepo(t, filepath.Join(dir, "local"))
+	upstream := initTestRepo(t, filepath.Join(dir, "upstream"))
+	if _, msg, err := runGit(local, "remote", "add", "upstream", upstream); err != nil {
+		t.Fatal(msg)
+	}
 	if _, msg, err := runGit(local, "remote", "add", "origin", remote); err != nil {
 		t.Fatal(msg)
 	}
 	for _, fetch := range []bool{false, true} {
 		info, err := ResolveRepoInfo(local, fetch)
-		if err != nil || slices.Contains(info.Bases, "origin/main") != fetch {
+		if err != nil || slices.Contains(info.Bases, "origin/main") != fetch || slices.Contains(info.Bases, "upstream/main") != fetch {
 			t.Fatalf("fetch=%t: %+v, %v", fetch, info, err)
 		}
 	}

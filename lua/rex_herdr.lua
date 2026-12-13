@@ -483,9 +483,9 @@ function M.setup(opts)
         error("hc-rex is not installed on the target host", 0)
       end
 
-      local resolve_cmd = { "hc-rex", "wt-resolve", "--json" }
+      local resolve_cmd = { "hc-rex", "wt-resolve", "--json", "--fetch" }
       append_source_args(resolve_cmd, pids, cwds)
-      local repo = exec_session_json(resolve_cmd, 15)
+      local repo = exec_session_json(resolve_cmd, 60)
       if not repo or not repo.path or repo.path == "" then
         error("failed to resolve git repository from current tab", 0)
       end
@@ -533,7 +533,7 @@ function M.setup(opts)
         return nil
       end
 
-      local cmd = { "hc-rex", "wt-new", "--json" }
+      local cmd = { "hc-rex", "wt-new", "--json", "--no-fetch" }
       if base_ref and base_ref ~= "" then
         table.insert(cmd, "--base")
         table.insert(cmd, base_ref)
@@ -555,13 +555,24 @@ function M.setup(opts)
       if wt_name and wt_name ~= "" then
         win_label = wt_name .. ": " .. win_label
       end
-      return M.open_block(
+      local opened = M.open_block(
         ctx,
         win_label,
         attach_command(tostring(created.address)),
         created.cwd,
         "window"
       )
+      local bid = opened.block_ids and opened.block_ids[1]
+      if bid then
+        local focused, err = rex.call("session.focus_block", {
+          session_id = resolve_session_id(ctx),
+          block_id = bid,
+        })
+        if not focused then
+          error("worktree opened but focus failed: " .. tostring(err), 0)
+        end
+      end
+      return opened
     end,
   })
 

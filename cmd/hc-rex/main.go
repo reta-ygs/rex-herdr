@@ -223,6 +223,7 @@ func cmdWtResolve(argv []string) int {
 	var fromCwds strSliceFlag
 	fs.Var(&fromPIDs, "from-pid", "Process ID in the focused tab")
 	fs.Var(&fromCwds, "from-cwd", "Working directory in the focused tab")
+	fetch := fs.Bool("fetch", false, "Fetch before listing base refs")
 	asWorktree := fs.Bool("worktree", false, "Resolve the managed herdr worktree of the focused tab instead of the main repo")
 	asJSON := fs.Bool("json", false, "Output JSON")
 	if err := fs.Parse(argv); err != nil {
@@ -249,7 +250,7 @@ func cmdWtResolve(argv []string) int {
 		fmt.Printf("%s\t%s\n", entry.ID, entry.Worktree)
 		return 0
 	}
-	info, err := worktree.ResolveRepoInfo(sourceCwd)
+	info, err := worktree.ResolveRepoInfo(sourceCwd, *fetch)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -306,6 +307,7 @@ func cmdWtNew(argv []string) int {
 	before, after := splitAtDoubleDash(argv)
 	fs := flag.NewFlagSet("hc-rex wt-new", flag.ContinueOnError)
 	name := fs.String("name", "", "herdr-core terminal name (default: <repo>-<branch>)")
+	skipFetch := fs.Bool("no-fetch", false, "Skip git fetch when refs have already been refreshed")
 	base := fs.String("base", "", "Base ref when creating a new branch")
 	var fromPIDs intSliceFlag
 	var fromCwds strSliceFlag
@@ -339,6 +341,7 @@ func cmdWtNew(argv []string) int {
 	}
 	command := append(extraCmd, after...)
 	return worktree.Create(worktree.CreateOptions{
+		SkipFetch: *skipFetch,
 		Repo:      repo,
 		Branch:    branch,
 		Name:      *name,

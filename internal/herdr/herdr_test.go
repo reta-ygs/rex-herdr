@@ -1,6 +1,9 @@
 package herdr
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -45,4 +48,50 @@ func TestFilterNewDefaultCandidates(t *testing.T) {
 	if len(got) != 1 || got[0] != `(new branch)	Create new branch "brand-new"` {
 		t.Fatalf("unexpected non-matching output: %v", got)
 	}
+}
+
+func TestWorktreeTabSelection(t *testing.T) {
+	dir := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  *session.new_window*) echo '{"window_id":"new"}' ;;
+  *session.view*) echo '{"windows":[{"window_id":"existing","layers":[{"blocks":[{"block_id":"pane","label":"task [addr]"}]}]}]}' ;;
+  *session.focus_block*) exit 0 ;;
+  *client.perform*) printf '%s' "$7" > "$REX_TEST_LOG" ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "rex"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "request")
+	t.Setenv("REX_TEST_LOG", log)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("REX_BLOCK", "source")
+	check := func(window string) {
+		t.Helper()
+		data, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var request struct {
+			ClientID string            `json:"client_id"`
+			Action   string            `json:"action"`
+			Args     map[string]string `json:"args"`
+		}
+		if err := json.Unmarshal(data, &request); err != nil {
+			t.Fatal(err)
+		}
+		if request.ClientID != "caller" || request.Action != "session.select" || request.Args["session_id"] != "session" || request.Args["window_id"] != window {
+			t.Fatalf("wrong tab selection: %s", data)
+		}
+	}
+	if OpenInRexOrHere([]string{"sh"}, "task", "", "", "", "session", "caller", false) != 0 {
+		t.Fatal("open failed")
+	}
+	check("new")
+	if !FocusExistingWindow("session", "caller", "addr") {
+		t.Fatal("reuse failed")
+	}
+	check("existing")
 }

@@ -54,6 +54,8 @@ func TestWorktreeTabSelection(t *testing.T) {
 	dir := t.TempDir()
 	script := `#!/bin/sh
 case "$*" in
+  *"run --json"*) echo '{"block_ids":["split-pane"]}' ;;
+  *target.resolve*split-pane*) echo '{"results":[{"target":{"session_id":"session","window_id":"split-tab"}}]}' ;;
   *session.new_window*) echo '{"window_id":"new"}' ;;
   *session.view*) echo '{"windows":[{"window_id":"existing","layers":[{"blocks":[{"block_id":"pane","label":"task [addr]"}]}]}]}' ;;
   *session.focus_block*) exit 0 ;;
@@ -90,6 +92,10 @@ esac
 		t.Fatal("open failed")
 	}
 	check("new")
+	if OpenInRexOrHere([]string{"sh"}, "task", "", "right", "", "session", "caller", false) != 0 {
+		t.Fatal("split failed")
+	}
+	check("split-tab")
 	if !FocusExistingWindow("session", "caller", "addr") {
 		t.Fatal("reuse failed")
 	}

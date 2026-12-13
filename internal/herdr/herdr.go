@@ -164,6 +164,41 @@ func InRex() bool {
 	return err == nil
 }
 
+func selectOpenedTab(clientID, sessionID string, output []byte) {
+	if clientID == "" {
+		return
+	}
+	var opened struct {
+		WindowID string   `json:"window_id"`
+		BlockIDs []string `json:"block_ids"`
+	}
+	if json.Unmarshal(output, &opened) != nil {
+		return
+	}
+	if opened.WindowID != "" && sessionID != "" {
+		selectClientWindow(clientID, sessionID, opened.WindowID)
+		return
+	}
+	if len(opened.BlockIDs) == 0 || opened.BlockIDs[0] == "" {
+		return
+	}
+	payload, _ := json.Marshal(map[string][]string{"kinds": {"block"}, "queries": opened.BlockIDs[:1]})
+	out, err := exec.Command("rex", "--autostart=false", "--timeout", "5s", "api", "call", "target.resolve", string(payload)).Output()
+	var resolved struct {
+		Results []struct {
+			Target struct {
+				SessionID string `json:"session_id"`
+				WindowID  string `json:"window_id"`
+			} `json:"target"`
+		} `json:"results"`
+	}
+	if err != nil || json.Unmarshal(out, &resolved) != nil || len(resolved.Results) != 1 {
+		return
+	}
+	target := resolved.Results[0].Target
+	selectClientWindow(clientID, target.SessionID, target.WindowID)
+}
+
 func selectClientWindow(clientID, sessionID, windowID string) {
 	if clientID == "" || sessionID == "" || windowID == "" {
 		return
@@ -285,12 +320,7 @@ func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock, sessionID, cl
 		c.Stdin = os.Stdin
 		c.Stderr = os.Stderr
 		if out, err := c.Output(); err == nil {
-			var opened struct {
-				WindowID string `json:"window_id"`
-			}
-			if json.Unmarshal(out, &opened) == nil {
-				selectClientWindow(clientID, sessionID, opened.WindowID)
-			}
+			selectOpenedTab(clientID, sessionID, out)
 			return 0
 		}
 	}
@@ -317,6 +347,7 @@ func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock, sessionID, cl
 	if err := c.Run(); err != nil {
 		return exitCode(err)
 	}
+	selectOpenedTab(clientID, sessionID, stdout.Bytes())
 	return 0
 }
 

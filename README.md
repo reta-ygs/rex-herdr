@@ -10,7 +10,7 @@ Standalone, zero-dependency Go CLI and Lua module integrating [Rex](https://rex.
 - **Native Rex actions & keybindings** (`lua/rex_herdr.lua`):
   - `ctrl+g>w` (`herdr_watch`): open the herdr-core watch dashboard.
   - `ctrl+g>shift+n` (`herdr_new_here`): run `hc-rex new --here -- <cmd>` in the current pane.
-  - `ctrl+g>t` (`herdr_worktree_new`): create (or open an existing) git worktree branched from the **currently focused tab's repository** (if the current tab is a worktree, branches from its main repository) under `~/.herdr/worktrees/<repo>/<branch>`, start a herdr-core terminal, and attach.
+  - `ctrl+g>t` (`herdr_worktree_new`): run `git fetch --all --no-prune --no-prune-tags` in the focused tab’s main repository before listing base branches, create or reuse a worktree under `~/.herdr/worktrees/<repo>/<branch>`, and focus the attached terminal. If fetch fails, creation stops. The standalone `hc-rex wt-new` command also fetches unless you pass `--no-fetch`.
   - `ctrl+g>x` (`herdr_worktree_remove`): stop herdr-core terminals in the current tab's worktree, remove the worktree (with dirty guard), and delete its branch if merged.
 - **Rex 1.0.0 & 1.0.2+ compatible**: uses `rex.exec.session` + native `rex.ui.pick`/`input` when available, and falls back to launching interactive `hc-rex` blocks on older Rex clients.
 - **Single static binary**: written in pure Go (standard library only) with `lua/rex_herdr.lua` embedded via `go:embed`.

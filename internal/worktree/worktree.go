@@ -277,7 +277,16 @@ func ListBaseRefs(repoPath string) (string, []string) {
 	return defaultBase, refs
 }
 
-func ResolveRepoInfo(sourceDir string) (RepoInfo, error) {
+func fetchRepo(repo string) error {
+	cmd := exec.Command("git", "-C", repo, "fetch", "--all", "--no-prune", "--no-prune-tags")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git fetch failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func ResolveRepoInfo(sourceDir string, fetch bool) (RepoInfo, error) {
 	topOut, _, err := runGit(sourceDir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return RepoInfo{}, fmt.Errorf("current tab is not in a git repository: %s", sourceDir)
@@ -286,6 +295,11 @@ func ResolveRepoInfo(sourceDir string) (RepoInfo, error) {
 	mainRepo := MainRepoFromWorktree(toplevel)
 	if mainRepo == "" {
 		mainRepo = toplevel
+	}
+	if fetch {
+		if err := fetchRepo(mainRepo); err != nil {
+			return RepoInfo{}, err
+		}
 	}
 	branchOut, _, branchErr := runGit(mainRepo, "branch", "--show-current")
 	branch := ""
@@ -569,6 +583,7 @@ func pickCommandInteractive() ([]string, bool) {
 }
 
 type CreateOptions struct {
+	SkipFetch bool
 	Repo      string
 	Branch    string
 	Name      string
@@ -683,7 +698,7 @@ func Create(opts CreateOptions) int {
 			fmt.Fprintln(os.Stderr, "failed to determine current tab working directory")
 			return 1
 		}
-		info, err := ResolveRepoInfo(sourceCwd)
+		info, err := ResolveRepoInfo(sourceCwd, false)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
@@ -698,6 +713,12 @@ func Create(opts CreateOptions) int {
 		}
 	}
 
+	if !opts.SkipFetch {
+		if err := fetchRepo(repoPath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
 	branch := strings.TrimSpace(opts.Branch)
 	var pickedExisting *Entry
 	if opts.Branch == "" {

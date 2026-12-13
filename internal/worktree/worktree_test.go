@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -31,7 +32,7 @@ func TestResolveRepoInfoMainAndWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := ResolveRepoInfo(subDir)
+	info, err := ResolveRepoInfo(subDir, false)
 	if err != nil {
 		t.Fatalf("ResolveRepoInfo(subDir) failed: %v", err)
 	}
@@ -49,7 +50,7 @@ func TestResolveRepoInfoMainAndWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wtInfo, err := ResolveRepoInfo(wtSub)
+	wtInfo, err := ResolveRepoInfo(wtSub, false)
 	if err != nil {
 		t.Fatalf("ResolveRepoInfo(wtSub) failed: %v", err)
 	}
@@ -66,7 +67,7 @@ func TestResolveRepoInfoMainAndWorktree(t *testing.T) {
 	if err := os.MkdirAll(nonGit, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ResolveRepoInfo(nonGit); err == nil {
+	if _, err := ResolveRepoInfo(nonGit, false); err == nil {
 		t.Fatal("expected ResolveRepoInfo to fail for non-git directory")
 	}
 
@@ -127,5 +128,43 @@ func TestDefaultBaseRefPrefersOriginHead(t *testing.T) {
 	}
 	if len(refs) == 0 || refs[0] != "origin/develop" {
 		t.Fatalf("expected origin/develop first in ListBaseRefs, got %v", refs)
+	}
+}
+
+func TestFetchBeforeListingBases(t *testing.T) {
+	dir := t.TempDir()
+	remote := initTestRepo(t, filepath.Join(dir, "remote"))
+	local := initTestRepo(t, filepath.Join(dir, "local"))
+	upstream := initTestRepo(t, filepath.Join(dir, "upstream"))
+	if _, msg, err := runGit(local, "remote", "add", "upstream", upstream); err != nil {
+		t.Fatal(msg)
+	}
+	if _, msg, err := runGit(local, "remote", "add", "origin", remote); err != nil {
+		t.Fatal(msg)
+	}
+	for _, args := range [][]string{
+		{"config", "remote.upstream.prune", "true"},
+		{"config", "remote.upstream.pruneTags", "true"},
+		{"config", "--add", "remote.upstream.fetch", "+refs/tags/*:refs/tags/*"},
+		{"-c", "tag.gpgSign=false", "tag", "local-only"},
+	} {
+		if _, msg, err := runGit(local, args...); err != nil {
+			t.Fatal(msg)
+		}
+	}
+	for _, fetch := range []bool{false, true} {
+		info, err := ResolveRepoInfo(local, fetch)
+		if err != nil || slices.Contains(info.Bases, "origin/main") != fetch || slices.Contains(info.Bases, "upstream/main") != fetch {
+			t.Fatalf("fetch=%t: %+v, %v", fetch, info, err)
+		}
+	}
+	if _, _, err := runGit(local, "show-ref", "--verify", "refs/tags/local-only"); err != nil {
+		t.Fatal("fetch deleted a local tag")
+	}
+	if _, msg, err := runGit(local, "remote", "set-url", "origin", filepath.Join(dir, "missing")); err != nil {
+		t.Fatal(msg)
+	}
+	if _, err := ResolveRepoInfo(local, true); err == nil {
+		t.Fatal("expected fetch failure")
 	}
 }

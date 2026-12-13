@@ -145,6 +145,7 @@ func TestFetchBeforeListingBases(t *testing.T) {
 	for _, args := range [][]string{
 		{"config", "remote.upstream.prune", "true"},
 		{"config", "remote.upstream.pruneTags", "true"},
+		{"config", "--add", "remote.upstream.fetch", "+refs/tags/*:refs/tags/*"},
 		{"-c", "tag.gpgSign=false", "tag", "local-only"},
 	} {
 		if _, msg, err := runGit(local, args...); err != nil {

@@ -432,51 +432,6 @@ function M.setup(opts)
   })
 
   rex.action({
-    name = "herdr_new",
-    title = "Herdr: New Terminal",
-    run = function(ctx)
-      local input = rex.ui.input({
-        prompt = "Command for new herdr-core terminal (blank for shell)",
-      })
-      if input == nil then
-        return nil
-      end
-      local words = split_words(trim(input))
-      if not has_exec_session() then
-        local cmd = { "hc-rex", "new", "--here" }
-        if #words > 0 then
-          table.insert(cmd, "--")
-          for _, w in ipairs(words) do
-            table.insert(cmd, w)
-          end
-        end
-        return M.open_block(ctx, "hc:new", cmd, nil, "float")
-      end
-
-      local cmd
-      if #words > 0 then
-        cmd = { "hc", "--json", "run", "--bg" }
-        for _, w in ipairs(words) do
-          table.insert(cmd, w)
-        end
-      else
-        cmd = { "sh", "-c", 'exec hc --json run --bg "${SHELL:-/bin/sh}"' }
-      end
-      local decoded = exec_session_json(cmd, 15)
-      if not decoded or not decoded.address then
-        error("unexpected hc run output", 0)
-      end
-      return M.open_block(
-        ctx,
-        display_name(decoded) .. " [" .. tostring(decoded.address) .. "]",
-        attach_command(tostring(decoded.address)),
-        decoded.cwd,
-        "float"
-      )
-    end,
-  })
-
-  rex.action({
     name = "herdr_new_here",
     title = "Herdr: New Terminal Here",
     run = function(ctx)
@@ -673,7 +628,6 @@ function M.setup(opts)
     local prefix = opts.prefix or "ctrl+g"
     local defaults = {
       herdr_watch = prefix .. ">w",
-      herdr_new = prefix .. ">n",
       herdr_new_here = prefix .. ">shift+n",
       herdr_worktree_new = prefix .. ">t",
       herdr_worktree_remove = prefix .. ">x",
@@ -681,7 +635,6 @@ function M.setup(opts)
     local overrides = type(opts.bindings) == "table" and opts.bindings or {}
     local order = {
       "herdr_watch",
-      "herdr_new",
       "herdr_new_here",
       "herdr_worktree_new",
       "herdr_worktree_remove",

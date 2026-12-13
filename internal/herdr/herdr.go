@@ -163,6 +163,65 @@ func InRex() bool {
 	return err == nil
 }
 
+// FocusExistingWindow focuses an already-open Rex window whose window or block label ends with [addr].
+func FocusExistingWindow(sessionID, addr string) bool {
+	if !InRex() || addr == "" {
+		return false
+	}
+	if sessionID == "" {
+		sessionID = os.Getenv("REX_SESSION")
+	}
+	if sessionID == "" {
+		return false
+	}
+	payload, _ := json.Marshal(map[string]string{"session_id": sessionID})
+	out, err := exec.Command("rex", "--autostart=false", "--timeout", "5s", "api", "call", "session.view", string(payload)).Output()
+	if err != nil {
+		return false
+	}
+	var view struct {
+		Windows []struct {
+			WindowID string `json:"window_id"`
+			Label    string `json:"label"`
+			Layers   []struct {
+				Blocks []struct {
+					Label string `json:"label"`
+				} `json:"blocks"`
+			} `json:"layers"`
+		} `json:"windows"`
+	}
+	if err := json.Unmarshal(out, &view); err != nil {
+		return false
+	}
+	suffix := "[" + addr + "]"
+	for _, w := range view.Windows {
+		matched := strings.HasSuffix(w.Label, suffix)
+		if !matched {
+			for _, l := range w.Layers {
+				for _, b := range l.Blocks {
+					if strings.HasSuffix(b.Label, suffix) {
+						matched = true
+						break
+					}
+				}
+				if matched {
+					break
+				}
+			}
+		}
+		if matched && w.WindowID != "" {
+			focusPayload, _ := json.Marshal(map[string]string{
+				"session_id": sessionID,
+				"window_id":  w.WindowID,
+			})
+			if exec.Command("rex", "--autostart=false", "--timeout", "5s", "api", "call", "session.focus_window", string(focusPayload)).Run() == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock, sessionID string, here bool) int {
 	if len(cmd) == 0 {
 		return 1
@@ -495,7 +554,7 @@ func renderWatchScreen(terminals map[string]*Terminal) string {
 		stateColor["done"], counts["done"], ansiReset,
 		ansiDim, len(live), ansiReset,
 	)
-	fmt.Fprintf(&b, "%sRex keys: ctrl+g n (new) | ctrl+g N (new here) | ctrl+g t (worktree) | ctrl+g x (remove wt)%s\n\n",
+	fmt.Fprintf(&b, "%sRex keys: ctrl+g N (new here) | ctrl+g t (worktree) | ctrl+g x (remove wt)%s\n\n",
 		ansiDim, ansiReset)
 
 	for _, t := range live {

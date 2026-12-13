@@ -58,6 +58,7 @@ type CreateResult struct {
 	RepoName string `json:"repo_name"`
 	Branch   string `json:"branch"`
 	Worktree string `json:"worktree"`
+	Reused   bool   `json:"reused,omitempty"`
 }
 
 type RemoveResult struct {
@@ -661,6 +662,66 @@ func Create(opts CreateOptions) int {
 		return 1
 	}
 
+	wtDirName := strings.ReplaceAll(branch, "/", "-")
+	wtRoot := DefaultWorktreeRoot()
+	wtPath := resolvePath(filepath.Join(wtRoot, filepath.Base(repoPath), wtDirName))
+	if !PathIsWithin(wtPath, wtRoot) {
+		fmt.Fprintf(os.Stderr, "refusing to create worktree outside %s: %s\n", wtRoot, wtPath)
+		return 1
+	}
+
+	termName := opts.Name
+	if termName == "" {
+		termName = SanitizeHCName(filepath.Base(repoPath) + "-" + wtDirName)
+	}
+
+	reusedWorktree := false
+	if info, err := os.Stat(wtPath); err == nil {
+		if !info.IsDir() {
+			fmt.Fprintf(os.Stderr, "worktree path already exists and is not a directory: %s\n", wtPath)
+			return 1
+		}
+		if _, gitErr := os.Stat(filepath.Join(wtPath, ".git")); gitErr != nil {
+			fmt.Fprintf(os.Stderr, "path already exists and is not a git worktree: %s\n", wtPath)
+			return 1
+		}
+		reusedWorktree = true
+		// If a live herdr-core terminal is already running inside this worktree, open/focus it directly.
+		if terms, err := herdr.ListTerminals(); err == nil {
+			for _, t := range terms {
+				if t.Cwd == "" || t.Address == "" {
+					continue
+				}
+				state := strings.ToLower(strings.TrimSpace(t.State))
+				if state == "exited" || state == "dead" || state == "stopped" || state == "finished" {
+					continue
+				}
+				if PathIsWithin(t.Cwd, wtPath) {
+					name := t.DisplayName()
+					res := CreateResult{
+						Address:  t.Address,
+						Name:     name,
+						Cwd:      wtPath,
+						Repo:     repoPath,
+						RepoName: filepath.Base(repoPath),
+						Branch:   branch,
+						Worktree: wtPath,
+						Reused:   true,
+					}
+					if opts.JSON {
+						_ = json.NewEncoder(os.Stdout).Encode(res)
+						return 0
+					}
+					winLabel := fmt.Sprintf("%s: %s [%s]", wtDirName, name, t.Address)
+					if herdr.FocusExistingWindow(opts.SessionID, t.Address) {
+						return 0
+					}
+					return herdr.OpenInRexOrHere(herdr.AttachCommand(t.Address), winLabel, wtPath, opts.Split, "", opts.SessionID, opts.Here)
+				}
+			}
+		}
+	}
+
 	command := opts.Command
 	if len(command) == 0 && interactive && !opts.JSON {
 		picked, ok := pickCommandInteractive()
@@ -677,55 +738,45 @@ func Create(opts CreateOptions) int {
 		command = []string{shell}
 	}
 
-	wtDirName := strings.ReplaceAll(branch, "/", "-")
-	wtRoot := DefaultWorktreeRoot()
-	wtPath := resolvePath(filepath.Join(wtRoot, filepath.Base(repoPath), wtDirName))
-	if !PathIsWithin(wtPath, wtRoot) {
-		fmt.Fprintf(os.Stderr, "refusing to create worktree outside %s: %s\n", wtRoot, wtPath)
-		return 1
-	}
-	if _, err := os.Stat(wtPath); err == nil {
-		fmt.Fprintf(os.Stderr, "worktree path already exists: %s\n", wtPath)
-		return 1
-	}
-	if err := os.MkdirAll(filepath.Dir(wtPath), 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to create parent directory: %v\n", err)
-		return 1
-	}
+	branchExists := false
+	if !reusedWorktree {
+		if err := os.MkdirAll(filepath.Dir(wtPath), 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to create parent directory: %v\n", err)
+			return 1
+		}
 
-	_, _, refErr := runGit(repoPath, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-	branchExists := refErr == nil
-	var addArgs []string
-	if branchExists {
-		addArgs = []string{"worktree", "add", wtPath, branch}
-	} else {
-		addArgs = []string{"worktree", "add", "--no-track", "-b", branch, wtPath}
-		if baseRef != "" {
-			addArgs = append(addArgs, baseRef)
+		_, _, refErr := runGit(repoPath, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+		branchExists = refErr == nil
+		var addArgs []string
+		if branchExists {
+			addArgs = []string{"worktree", "add", wtPath, branch}
+		} else {
+			addArgs = []string{"worktree", "add", "--no-track", "-b", branch, wtPath}
+			if baseRef != "" {
+				addArgs = append(addArgs, baseRef)
+			}
+		}
+		if _, stderr, err := runGit(repoPath, addArgs...); err != nil {
+			msg := strings.TrimSpace(stderr)
+			if msg == "" {
+				msg = "git worktree add failed"
+			}
+			fmt.Fprintln(os.Stderr, msg)
+			return 1
 		}
 	}
-	if _, stderr, err := runGit(repoPath, addArgs...); err != nil {
-		msg := strings.TrimSpace(stderr)
-		if msg == "" {
-			msg = "git worktree add failed"
-		}
-		fmt.Fprintln(os.Stderr, msg)
-		return 1
-	}
 
-	termName := opts.Name
-	if termName == "" {
-		termName = SanitizeHCName(filepath.Base(repoPath) + "-" + wtDirName)
-	}
 	hcArgs := append([]string{"--json", "run", "--bg", "--name", termName, "--cwd", wtPath}, command...)
 	cmd := exec.Command("hc", hcArgs...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		_, _, _ = runGit(repoPath, "worktree", "remove", "--force", wtPath)
-		if !branchExists {
-			_, _, _ = runGit(repoPath, "branch", "-d", branch)
+		if !reusedWorktree {
+			_, _, _ = runGit(repoPath, "worktree", "remove", "--force", wtPath)
+			if !branchExists {
+				_, _, _ = runGit(repoPath, "branch", "-d", branch)
+			}
 		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
@@ -752,6 +803,7 @@ func Create(opts CreateOptions) int {
 		RepoName: filepath.Base(repoPath),
 		Branch:   branch,
 		Worktree: wtPath,
+		Reused:   reusedWorktree,
 	}
 	if opts.JSON {
 		enc := json.NewEncoder(os.Stdout)

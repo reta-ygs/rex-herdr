@@ -535,8 +535,35 @@ function M.setup(opts)
         error("failed to resolve git repository from current tab", 0)
       end
 
+      local base_ref = repo.default_base
+      local bases = repo.bases or {}
+      if #bases > 0 then
+        local base_items = {}
+        for _, b in ipairs(bases) do
+          local item = { id = b, text = b }
+          if b == repo.default_base then
+            item.tag = "default"
+            item.detail = "Remote default branch"
+          end
+          table.insert(base_items, item)
+        end
+        local chosen_base = rex.ui.pick({
+          prompt = "Select base branch (" .. (repo.name or repo.path) .. ")",
+          items = base_items,
+        })
+        if not chosen_base or chosen_base == "" then
+          return nil
+        end
+        base_ref = chosen_base
+      end
+
+      local branch_prompt = "Branch name for new worktree (" .. (repo.name or repo.path)
+      if base_ref and base_ref ~= "" then
+        branch_prompt = branch_prompt .. " from " .. base_ref
+      end
+      branch_prompt = branch_prompt .. ")"
       local branch = rex.ui.input({
-        prompt = "Branch name for new worktree (" .. (repo.name or repo.path) .. ")",
+        prompt = branch_prompt,
       })
       if branch == nil then
         return nil
@@ -551,7 +578,13 @@ function M.setup(opts)
         return nil
       end
 
-      local cmd = { "hc-rex", "wt-new", "--json", repo.path, branch }
+      local cmd = { "hc-rex", "wt-new", "--json" }
+      if base_ref and base_ref ~= "" then
+        table.insert(cmd, "--base")
+        table.insert(cmd, base_ref)
+      end
+      table.insert(cmd, repo.path)
+      table.insert(cmd, branch)
       if #launch_cmd > 0 then
         table.insert(cmd, "--")
         for _, w in ipairs(launch_cmd) do

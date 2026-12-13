@@ -99,3 +99,33 @@ func TestSanitizeHCName(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultBaseRefPrefersOriginHead(t *testing.T) {
+	tmp := t.TempDir()
+	remote := filepath.Join(tmp, "remote.git")
+	run := func(dir string, args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(remote, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(remote, "init", "--bare", "-b", "develop")
+
+	local := initTestRepo(t, filepath.Join(tmp, "local"))
+	run(local, "checkout", "-b", "develop")
+	run(local, "remote", "add", "origin", remote)
+	run(local, "push", "-u", "origin", "develop")
+	run(local, "remote", "set-head", "origin", "develop")
+	run(local, "checkout", "-b", "feature/x")
+
+	gotDefault, refs := ListBaseRefs(local)
+	if gotDefault != "origin/develop" {
+		t.Fatalf("DefaultBaseRef = %q, want %q", gotDefault, "origin/develop")
+	}
+	if len(refs) == 0 || refs[0] != "origin/develop" {
+		t.Fatalf("expected origin/develop first in ListBaseRefs, got %v", refs)
+	}
+}

@@ -24,11 +24,13 @@ var (
 )
 
 type RepoInfo struct {
-	Name         string `json:"name"`
-	Path         string `json:"path"`
-	Branch       string `json:"branch"`
-	SourceCwd    string `json:"source_cwd,omitempty"`
-	FromWorktree bool   `json:"from_worktree,omitempty"`
+	Name         string   `json:"name"`
+	Path         string   `json:"path"`
+	Branch       string   `json:"branch"`
+	DefaultBase  string   `json:"default_base,omitempty"`
+	Bases        []string `json:"bases,omitempty"`
+	SourceCwd    string   `json:"source_cwd,omitempty"`
+	FromWorktree bool     `json:"from_worktree,omitempty"`
 }
 
 type TerminalRef struct {
@@ -223,6 +225,57 @@ func ResolveSourceCwd(fromPIDs []int, fromCwds []string) string {
 	return ""
 }
 
+func DefaultBaseRef(repoPath string) string {
+	// 1. Prefer origin/HEAD symbolic ref (remote's default branch)
+	if out, _, err := runGit(repoPath, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		if ref := strings.TrimSpace(out); ref != "" {
+			return ref
+		}
+	}
+	// 2. Any other remote's HEAD symbolic ref
+	if out, _, err := runGit(repoPath, "for-each-ref", "--format=%(symref:short)", "refs/remotes/*/HEAD"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			if ref := strings.TrimSpace(line); ref != "" {
+				return ref
+			}
+		}
+	}
+	// 3. Common remote default branch names
+	for _, candidate := range []string{"origin/main", "origin/master"} {
+		if _, _, err := runGit(repoPath, "rev-parse", "--verify", "--quiet", "refs/remotes/"+candidate); err == nil {
+			return candidate
+		}
+	}
+	// 4. Current local branch or HEAD
+	if out, _, err := runGit(repoPath, "branch", "--show-current"); err == nil {
+		if br := strings.TrimSpace(out); br != "" {
+			return br
+		}
+	}
+	return "HEAD"
+}
+
+func ListBaseRefs(repoPath string) (string, []string) {
+	defaultBase := DefaultBaseRef(repoPath)
+	refs := make([]string, 0, 16)
+	seen := make(map[string]bool)
+	add := func(ref string) {
+		ref = strings.TrimSpace(ref)
+		if ref == "" || strings.HasSuffix(ref, "/HEAD") || seen[ref] {
+			return
+		}
+		seen[ref] = true
+		refs = append(refs, ref)
+	}
+	add(defaultBase)
+	if out, _, err := runGit(repoPath, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads", "refs/remotes"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			add(line)
+		}
+	}
+	return defaultBase, refs
+}
+
 func ResolveRepoInfo(sourceDir string) (RepoInfo, error) {
 	topOut, _, err := runGit(sourceDir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -238,10 +291,13 @@ func ResolveRepoInfo(sourceDir string) (RepoInfo, error) {
 	if branchErr == nil {
 		branch = strings.TrimSpace(branchOut)
 	}
+	defaultBase, bases := ListBaseRefs(mainRepo)
 	return RepoInfo{
 		Name:         filepath.Base(mainRepo),
 		Path:         mainRepo,
 		Branch:       branch,
+		DefaultBase:  defaultBase,
+		Bases:        bases,
 		SourceCwd:    resolvePath(sourceDir),
 		FromWorktree: toplevel != mainRepo,
 	}, nil
@@ -525,6 +581,28 @@ type CreateOptions struct {
 	Command   []string
 }
 
+func pickBaseInteractive(repoPath string) (string, bool) {
+	defaultBase, refs := ListBaseRefs(repoPath)
+	if len(refs) == 0 {
+		return defaultBase, true
+	}
+	lines := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		desc := "branch"
+		if ref == defaultBase {
+			desc = "default (remote)"
+		} else if strings.Contains(ref, "/") {
+			desc = "remote"
+		}
+		lines = append(lines, ref+"\t"+desc)
+	}
+	chosen, ok := herdr.FzfPick(lines, fmt.Sprintf("base (%s)> ", filepath.Base(repoPath)), "BASE REF\tKIND")
+	if !ok {
+		return "", false
+	}
+	return chosen, true
+}
+
 func Create(opts CreateOptions) int {
 	interactive := opts.Branch == ""
 	var repoPath string
@@ -549,9 +627,21 @@ func Create(opts CreateOptions) int {
 		}
 	}
 
+	baseRef := strings.TrimSpace(opts.Base)
+	if baseRef == "" && interactive && !opts.JSON {
+		pickedBase, ok := pickBaseInteractive(repoPath)
+		if !ok {
+			return 0
+		}
+		baseRef = pickedBase
+	}
+	if baseRef == "" {
+		baseRef = DefaultBaseRef(repoPath)
+	}
+
 	branch := strings.TrimSpace(opts.Branch)
 	if opts.Branch == "" {
-		fmt.Printf("Branch name for new worktree (%s): ", filepath.Base(repoPath))
+		fmt.Printf("Branch name for new worktree (%s from %s): ", filepath.Base(repoPath), baseRef)
 		scanner := bufio.NewScanner(os.Stdin)
 		if !scanner.Scan() {
 			return 0
@@ -609,9 +699,9 @@ func Create(opts CreateOptions) int {
 	if branchExists {
 		addArgs = []string{"worktree", "add", wtPath, branch}
 	} else {
-		addArgs = []string{"worktree", "add", "-b", branch, wtPath}
-		if opts.Base != "" {
-			addArgs = append(addArgs, opts.Base)
+		addArgs = []string{"worktree", "add", "--no-track", "-b", branch, wtPath}
+		if baseRef != "" {
+			addArgs = append(addArgs, baseRef)
 		}
 	}
 	if _, stderr, err := runGit(repoPath, addArgs...); err != nil {

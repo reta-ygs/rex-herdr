@@ -604,10 +604,13 @@ func pickBaseInteractive(repoPath string) (string, bool) {
 	return chosen, true
 }
 
+const newBranchSentinel = "(new branch)"
+
 func pickWorktreeOrBranchInteractive(repoPath string) (branch string, existingWT *Entry, ok bool) {
 	byID := make(map[string]Entry)
 	seenBranch := make(map[string]bool)
 	lines := make([]string, 0, 16)
+	lines = append(lines, newBranchSentinel+"\tCreate a new branch & worktree")
 
 	for _, wt := range ListWorktrees() {
 		if resolvePath(wt.MainRepo) != resolvePath(repoPath) {
@@ -649,10 +652,22 @@ func pickWorktreeOrBranchInteractive(repoPath string) (branch string, existingWT
 	chosen, forceNew, picked := herdr.FzfPickOrQuery(
 		lines,
 		fmt.Sprintf("worktree (%s)> ", filepath.Base(repoPath)),
-		"Enter: open/create | Ctrl-N: create typed name | Esc: cancel",
+		"Enter: select (default: new branch) | Ctrl-N: create typed name | Esc: cancel",
 	)
 	if !picked {
 		return "", nil, false
+	}
+	if !forceNew && chosen == newBranchSentinel {
+		fmt.Printf("New branch name (%s): ", filepath.Base(repoPath))
+		scanner := bufio.NewScanner(os.Stdin)
+		if !scanner.Scan() {
+			return "", nil, false
+		}
+		newBranch := strings.TrimSpace(scanner.Text())
+		if newBranch == "" {
+			return "", nil, false
+		}
+		return newBranch, nil, true
 	}
 	if !forceNew {
 		if wt, exists := byID[chosen]; exists {

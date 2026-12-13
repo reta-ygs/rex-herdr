@@ -309,7 +309,7 @@ func exitCode(err error) int {
 }
 
 func FzfPick(lines []string, prompt, header string) (string, bool) {
-	cmd := exec.Command("fzf", "--prompt="+prompt, "--delimiter=\t", "--header="+header)
+	cmd := exec.Command("fzf", "--layout=reverse", "--prompt="+prompt, "--delimiter=\t", "--header="+header)
 	cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
@@ -332,6 +332,7 @@ func FzfPick(lines []string, prompt, header string) (string, bool) {
 func FzfPickOrQuery(lines []string, prompt, header string) (string, bool, bool) {
 	cmd := exec.Command(
 		"fzf",
+		"--layout=reverse",
 		"--print-query",
 		"--expect=ctrl-n",
 		"--prompt="+prompt,

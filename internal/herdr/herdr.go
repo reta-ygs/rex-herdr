@@ -164,8 +164,58 @@ func InRex() bool {
 	return err == nil
 }
 
+func selectOpenedTab(clientID, sessionID string, output []byte) {
+	if clientID == "" {
+		return
+	}
+	var opened struct {
+		WindowID string   `json:"window_id"`
+		BlockIDs []string `json:"block_ids"`
+	}
+	if json.Unmarshal(output, &opened) != nil {
+		return
+	}
+	if opened.WindowID != "" && sessionID != "" {
+		selectClientWindow(clientID, sessionID, opened.WindowID)
+		return
+	}
+	if len(opened.BlockIDs) == 0 || opened.BlockIDs[0] == "" {
+		return
+	}
+	payload, _ := json.Marshal(map[string][]string{"kinds": {"block"}, "queries": opened.BlockIDs[:1]})
+	out, err := exec.Command("rex", "--autostart=false", "--timeout", "5s", "api", "call", "target.resolve", string(payload)).Output()
+	var resolved struct {
+		Results []struct {
+			Target struct {
+				SessionID string `json:"session_id"`
+				WindowID  string `json:"window_id"`
+			} `json:"target"`
+		} `json:"results"`
+	}
+	if err != nil || json.Unmarshal(out, &resolved) != nil || len(resolved.Results) != 1 {
+		return
+	}
+	target := resolved.Results[0].Target
+	selectClientWindow(clientID, target.SessionID, target.WindowID)
+}
+
+func selectClientWindow(clientID, sessionID, windowID string) {
+	if clientID == "" || sessionID == "" || windowID == "" {
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"client_id":  clientID,
+		"action":     "session.select",
+		"args":       map[string]string{"session_id": sessionID, "window_id": windowID},
+		"timeout_ms": 3000,
+	})
+	if err := exec.Command("rex", "--autostart=false", "--timeout", "5s", "api", "call", "client.perform", string(payload)).Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "worktree opened but client tab selection failed: %v\n", err)
+	}
+}
+
 // FocusExistingWindow focuses an already-open Rex block or window whose label ends with [addr].
-func FocusExistingWindow(sessionID, addr string) bool {
+func FocusExistingWindow(sessionID, clientID, addr string) bool {
 	if !InRex() || addr == "" {
 		return false
 	}
@@ -205,6 +255,7 @@ func FocusExistingWindow(sessionID, addr string) bool {
 						"block_id":   b.BlockID,
 					})
 					if exec.Command("rex", "--autostart=false", "--timeout", "5s", "api", "call", "session.focus_block", string(focusPayload)).Run() == nil {
+						selectClientWindow(clientID, sessionID, w.WindowID)
 						return true
 					}
 				}
@@ -216,6 +267,7 @@ func FocusExistingWindow(sessionID, addr string) bool {
 				"window_id":  w.WindowID,
 			})
 			if exec.Command("rex", "--autostart=false", "--timeout", "5s", "api", "call", "session.focus_window", string(focusPayload)).Run() == nil {
+				selectClientWindow(clientID, sessionID, w.WindowID)
 				return true
 			}
 		}
@@ -223,7 +275,7 @@ func FocusExistingWindow(sessionID, addr string) bool {
 	return false
 }
 
-func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock, sessionID string, here bool) int {
+func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock, sessionID, clientID string, here bool) int {
 	if len(cmd) == 0 {
 		return 1
 	}
@@ -267,7 +319,8 @@ func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock, sessionID str
 		c := exec.Command("rex", "--autostart=false", "api", "call", "session.new_window", string(payload))
 		c.Stdin = os.Stdin
 		c.Stderr = os.Stderr
-		if err := c.Run(); err == nil {
+		if out, err := c.Output(); err == nil {
+			selectOpenedTab(clientID, sessionID, out)
 			return 0
 		}
 	}
@@ -294,6 +347,7 @@ func OpenInRexOrHere(cmd []string, label, cwd, split, anchorBlock, sessionID str
 	if err := c.Run(); err != nil {
 		return exitCode(err)
 	}
+	selectOpenedTab(clientID, sessionID, stdout.Bytes())
 	return 0
 }
 
@@ -993,7 +1047,7 @@ func Pick(split, anchorBlock, sessionID string, here bool) int {
 	if !ok {
 		return 1
 	}
-	return OpenInRexOrHere(AttachCommand(chosenAddr), fmt.Sprintf("%s [%s]", chosen.DisplayName(), chosenAddr), chosen.Cwd, split, anchorBlock, sessionID, here)
+	return OpenInRexOrHere(AttachCommand(chosenAddr), fmt.Sprintf("%s [%s]", chosen.DisplayName(), chosenAddr), chosen.Cwd, split, anchorBlock, sessionID, "", here)
 }
 
 func NewTerminal(name, cwd, split, sessionID string, here bool, command []string) int {
@@ -1038,9 +1092,9 @@ func NewTerminal(name, cwd, split, sessionID string, here bool, command []string
 	if targetCwd == "" {
 		targetCwd = created.Cwd
 	}
-	return OpenInRexOrHere(AttachCommand(created.Address), fmt.Sprintf("%s [%s]", label, created.Address), targetCwd, split, "", sessionID, here)
+	return OpenInRexOrHere(AttachCommand(created.Address), fmt.Sprintf("%s [%s]", label, created.Address), targetCwd, split, "", sessionID, "", here)
 }
 
 func WatchLaunch(split string, here, noScreen bool) int {
-	return OpenInRexOrHere(WatchCommand(noScreen), "hc:watch", "", split, "", "", here)
+	return OpenInRexOrHere(WatchCommand(noScreen), "hc:watch", "", split, "", "", "", here)
 }

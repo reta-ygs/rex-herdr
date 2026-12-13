@@ -475,6 +475,11 @@ function M.setup(opts)
         if ok_sid and sid and sid ~= "" then
           table.insert(cmd, "--session")
           table.insert(cmd, sid)
+          local ok, attached = pcall(rex.call, "session.attach", { session_id = sid })
+          if ok and attached and attached.client_id then
+            table.insert(cmd, "--client")
+            table.insert(cmd, attached.client_id)
+          end
         end
         append_source_args(cmd, pids, cwds)
         return M.open_block(ctx, "hc:wt-new", cmd, nil, "float")
@@ -570,6 +575,15 @@ function M.setup(opts)
         })
         if not focused then
           error("worktree opened but focus failed: " .. tostring(err), 0)
+        end
+      end
+      if opened.window_id and rex.client and rex.client.queue then
+        local ok, err = pcall(rex.client.queue, "session.select", {
+          session_id = resolve_session_id(ctx),
+          window_id = opened.window_id,
+        })
+        if not ok and ctx and ctx.origin ~= "cli" then
+          error("worktree opened but tab selection failed: " .. tostring(err), 0)
         end
       end
       return opened

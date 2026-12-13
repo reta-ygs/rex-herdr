@@ -307,6 +307,7 @@ func cmdWtNew(argv []string) int {
 	before, after := splitAtDoubleDash(argv)
 	fs := flag.NewFlagSet("hc-rex wt-new", flag.ContinueOnError)
 	name := fs.String("name", "", "herdr-core terminal name (default: <repo>-<branch>)")
+	client := fs.String("client", "", "Rex client that should select the worktree tab")
 	skipFetch := fs.Bool("no-fetch", false, "Skip git fetch when refs have already been refreshed")
 	base := fs.String("base", "", "Base ref when creating a new branch")
 	var fromPIDs intSliceFlag
@@ -342,6 +343,7 @@ func cmdWtNew(argv []string) int {
 	command := append(extraCmd, after...)
 	return worktree.Create(worktree.CreateOptions{
 		SkipFetch: *skipFetch,
+		ClientID:  *client,
 		Repo:      repo,
 		Branch:    branch,
 		Name:      *name,

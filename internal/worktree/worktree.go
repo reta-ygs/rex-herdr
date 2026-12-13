@@ -592,6 +592,7 @@ type CreateOptions struct {
 	FromCwds  []string
 	Split     string
 	SessionID string
+	ClientID  string
 	Here      bool
 	JSON      bool
 	Command   []string
@@ -799,10 +800,10 @@ func Create(opts CreateOptions) int {
 						return 0
 					}
 					winLabel := fmt.Sprintf("%s: %s [%s]", wtDirName, name, t.Address)
-					if herdr.FocusExistingWindow(opts.SessionID, t.Address) {
+					if herdr.FocusExistingWindow(opts.SessionID, opts.ClientID, t.Address) {
 						return 0
 					}
-					return herdr.OpenInRexOrHere(herdr.AttachCommand(t.Address), winLabel, wtPath, opts.Split, "", opts.SessionID, opts.Here)
+					return herdr.OpenInRexOrHere(herdr.AttachCommand(t.Address), winLabel, wtPath, opts.Split, "", opts.SessionID, opts.ClientID, opts.Here)
 				}
 			}
 		}
@@ -911,7 +912,7 @@ func Create(opts CreateOptions) int {
 		return 0
 	}
 	winLabel := fmt.Sprintf("%s: %s [%s]", wtDirName, termName, created.Address)
-	return herdr.OpenInRexOrHere(herdr.AttachCommand(created.Address), winLabel, wtPath, opts.Split, "", opts.SessionID, opts.Here)
+	return herdr.OpenInRexOrHere(herdr.AttachCommand(created.Address), winLabel, wtPath, opts.Split, "", opts.SessionID, opts.ClientID, opts.Here)
 }
 
 type RemoveOptions struct {

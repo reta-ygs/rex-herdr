@@ -326,62 +326,135 @@ func FzfPick(lines []string, prompt, header string) (string, bool) {
 	return s, true
 }
 
-// FzfPickOrQuery runs fzf with --print-query --expect=ctrl-n so the user can either
-// fuzzy-select an existing item or type a brand-new value to create.
-// Returns (chosenValue, forceNew, ok).
-func FzfPickOrQuery(lines []string, prompt, header string) (string, bool, bool) {
+const NewBranchSentinel = "(new branch)"
+
+func fuzzyMatchScore(candidate, query string) (int, bool) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return 0, true
+	}
+	c := strings.ToLower(candidate)
+	if c == q {
+		return 0, true
+	}
+	if strings.HasPrefix(c, q) {
+		return 1, true
+	}
+	if strings.Contains(c, q) {
+		return 2, true
+	}
+	qi := 0
+	qRunes := []rune(q)
+	for _, r := range c {
+		if r == qRunes[qi] {
+			qi++
+			if qi == len(qRunes) {
+				return 3, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// FilterNewDefaultCandidates always places "(new branch)" at the top of the list
+// followed by existing candidate lines whose first tab-delimited field fuzzy-matches query.
+func FilterNewDefaultCandidates(lines []string, query string) []string {
+	q := strings.TrimSpace(query)
+	firstLine := NewBranchSentinel + "\tType a branch name and press Enter"
+	if q != "" {
+		firstLine = fmt.Sprintf("%s\tCreate new branch %q", NewBranchSentinel, q)
+	}
+	type scored struct {
+		line  string
+		score int
+	}
+	matched := make([]scored, 0, len(lines))
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		key := line
+		if idx := strings.IndexByte(line, '\t'); idx >= 0 {
+			key = line[:idx]
+		}
+		if sc, ok := fuzzyMatchScore(key, q); ok {
+			matched = append(matched, scored{line: line, score: sc})
+		}
+	}
+	if q != "" {
+		sort.SliceStable(matched, func(i, j int) bool {
+			return matched[i].score < matched[j].score
+		})
+	}
+	out := make([]string, 0, len(matched)+1)
+	out = append(out, firstLine)
+	for _, m := range matched {
+		out = append(out, m.line)
+	}
+	return out
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// FzfPickNewOrExisting runs fzf with "(new branch)" pinned at the top as the default
+// even while the user types a branch name. Moving the cursor down selects an existing
+// candidate instead.
+// Returns (value, isNew, ok).
+func FzfPickNewOrExisting(lines []string, prompt, header string) (string, bool, bool) {
+	tmpFile, err := os.CreateTemp("", "hc-rex-wt-*")
+	if err != nil {
+		return "", false, false
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+	_, _ = tmpFile.WriteString(strings.Join(lines, "\n") + "\n")
+	_ = tmpFile.Close()
+
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		exe = "hc-rex"
+	}
+	reloadCmd := fmt.Sprintf("change:reload:%s wt-filter %s {q}", shellSingleQuote(exe), shellSingleQuote(tmpPath))
+
 	cmd := exec.Command(
 		"fzf",
+		"--disabled",
 		"--layout=reverse",
 		"--print-query",
-		"--expect=ctrl-n",
 		"--prompt="+prompt,
 		"--delimiter=\t",
 		"--header="+header,
+		"--bind", reloadCmd,
 	)
-	if len(lines) > 0 {
-		cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
-	} else {
-		cmd.Stdin = strings.NewReader("")
-	}
+	initial := FilterNewDefaultCandidates(lines, "")
+	cmd.Stdin = strings.NewReader(strings.Join(initial, "\n") + "\n")
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError
-		// Exit code 1 means no match in list (user typed a new query); exit 130 means Esc/Ctrl-C.
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 			return "", false, false
 		}
 	}
 	rawLines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
 	query := ""
-	key := ""
 	selection := ""
 	if len(rawLines) >= 1 {
 		query = strings.TrimSpace(rawLines[0])
 	}
 	if len(rawLines) >= 2 {
-		key = strings.TrimSpace(rawLines[1])
+		selection = strings.TrimSpace(rawLines[1])
 	}
-	if len(rawLines) >= 3 {
-		selection = strings.TrimSpace(rawLines[2])
+	selectedKey := selection
+	if idx := strings.IndexByte(selection, '\t'); idx >= 0 {
+		selectedKey = selection[:idx]
 	}
-	if key == "ctrl-n" {
-		if query == "" {
-			return "", false, false
-		}
+	if selectedKey == "" || selectedKey == NewBranchSentinel {
 		return query, true, true
 	}
-	if selection != "" {
-		if idx := strings.IndexByte(selection, '\t'); idx >= 0 {
-			return selection[:idx], false, true
-		}
-		return selection, false, true
-	}
-	if query == "" {
-		return "", false, false
-	}
-	return query, true, true
+	return selectedKey, false, true
 }
 
 func AttachBinary() string {

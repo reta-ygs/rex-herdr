@@ -380,6 +380,24 @@ func cmdWtRm(argv []string) int {
 	})
 }
 
+func cmdWtFilter(argv []string) int {
+	if len(argv) < 1 {
+		return 2
+	}
+	data, err := os.ReadFile(argv[0])
+	if err != nil {
+		return 1
+	}
+	query := ""
+	if len(argv) >= 2 {
+		query = strings.Join(argv[1:], " ")
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\r\n"), "\n")
+	filtered := herdr.FilterNewDefaultCandidates(lines, query)
+	fmt.Println(strings.Join(filtered, "\n"))
+	return 0
+}
+
 func cmdPrintLua() int {
 	fmt.Print(rexherdr.LuaModule)
 	return 0
@@ -486,6 +504,8 @@ func main() {
 		os.Exit(cmdWtNew(rest))
 	case "wt-rm":
 		os.Exit(cmdWtRm(rest))
+	case "wt-filter":
+		os.Exit(cmdWtFilter(rest))
 	case "print-lua":
 		os.Exit(cmdPrintLua())
 	case "install-lua":

@@ -74,6 +74,7 @@ type Terminal struct {
 	Cwd     string            `json:"cwd"`
 	State   string            `json:"state"`
 	Title   string            `json:"title"`
+	Parent  string            `json:"parent,omitempty"`
 	Labels  map[string]string `json:"labels"`
 	Status  *Status           `json:"status"`
 }
@@ -163,7 +164,7 @@ func InRex() bool {
 	return err == nil
 }
 
-// FocusExistingWindow focuses an already-open Rex window whose window or block label ends with [addr].
+// FocusExistingWindow focuses an already-open Rex block or window whose label ends with [addr].
 func FocusExistingWindow(sessionID, addr string) bool {
 	if !InRex() || addr == "" {
 		return false
@@ -185,7 +186,8 @@ func FocusExistingWindow(sessionID, addr string) bool {
 			Label    string `json:"label"`
 			Layers   []struct {
 				Blocks []struct {
-					Label string `json:"label"`
+					BlockID string `json:"block_id"`
+					Label   string `json:"label"`
 				} `json:"blocks"`
 			} `json:"layers"`
 		} `json:"windows"`
@@ -195,21 +197,20 @@ func FocusExistingWindow(sessionID, addr string) bool {
 	}
 	suffix := "[" + addr + "]"
 	for _, w := range view.Windows {
-		matched := strings.HasSuffix(w.Label, suffix)
-		if !matched {
-			for _, l := range w.Layers {
-				for _, b := range l.Blocks {
-					if strings.HasSuffix(b.Label, suffix) {
-						matched = true
-						break
+		for _, l := range w.Layers {
+			for _, b := range l.Blocks {
+				if strings.HasSuffix(b.Label, suffix) && b.BlockID != "" {
+					focusPayload, _ := json.Marshal(map[string]string{
+						"session_id": sessionID,
+						"block_id":   b.BlockID,
+					})
+					if exec.Command("rex", "--autostart=false", "--timeout", "5s", "api", "call", "session.focus_block", string(focusPayload)).Run() == nil {
+						return true
 					}
-				}
-				if matched {
-					break
 				}
 			}
 		}
-		if matched && w.WindowID != "" {
+		if strings.HasSuffix(w.Label, suffix) && w.WindowID != "" {
 			focusPayload, _ := json.Marshal(map[string]string{
 				"session_id": sessionID,
 				"window_id":  w.WindowID,

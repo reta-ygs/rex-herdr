@@ -278,7 +278,7 @@ func ListBaseRefs(repoPath string) (string, []string) {
 }
 
 func fetchRepo(repo string) error {
-	cmd := exec.Command("git", "-C", repo, "fetch", "--all")
+	cmd := exec.Command("git", "-C", repo, "fetch", "--all", "--no-prune-tags")
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git fetch failed: %w: %s", err, strings.TrimSpace(string(out)))

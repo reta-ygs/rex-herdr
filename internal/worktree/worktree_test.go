@@ -142,11 +142,23 @@ func TestFetchBeforeListingBases(t *testing.T) {
 	if _, msg, err := runGit(local, "remote", "add", "origin", remote); err != nil {
 		t.Fatal(msg)
 	}
+	for _, args := range [][]string{
+		{"config", "remote.upstream.prune", "true"},
+		{"config", "remote.upstream.pruneTags", "true"},
+		{"-c", "tag.gpgSign=false", "tag", "local-only"},
+	} {
+		if _, msg, err := runGit(local, args...); err != nil {
+			t.Fatal(msg)
+		}
+	}
 	for _, fetch := range []bool{false, true} {
 		info, err := ResolveRepoInfo(local, fetch)
 		if err != nil || slices.Contains(info.Bases, "origin/main") != fetch || slices.Contains(info.Bases, "upstream/main") != fetch {
 			t.Fatalf("fetch=%t: %+v, %v", fetch, info, err)
 		}
+	}
+	if _, _, err := runGit(local, "show-ref", "--verify", "refs/tags/local-only"); err != nil {
+		t.Fatal("fetch deleted a local tag")
 	}
 	if _, msg, err := runGit(local, "remote", "set-url", "origin", filepath.Join(dir, "missing")); err != nil {
 		t.Fatal(msg)

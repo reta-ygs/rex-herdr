@@ -77,7 +77,7 @@ herdr.enable_attach_resume()
 
 This opts in to automatically running `hc-rex-attach <id>` again in its original pane. Install the `hc-rex-attach` executable or symlink on the server's PATH. Rex detects the running command, not the pane label. A pane already restored as a plain shell needs to be reattached once. The rule does not cover flags, arbitrary commands, or the `hc attach` fallback.
 
-Separately, `hc-rex new` and `hc-rex wt-new` now use `hc run --keep`. After a host restart, herdr-core can resume a program that reported a resume command, or start a shell instead. Normal exits remain final. Enable recovery for an existing live terminal with `hc keep <id>`.
+Separately, `hc-rex new` and `hc-rex wt-new` now use `hc run --keep`. After a host restart, herdr-core can resume a program that reported a resume command, or start a shell instead. Normal exits remain final. The default requires `hc run --keep` (tested with hc 0.1.23). With older versions that lack this flag, set `REX_HERDR_KEEP=0` before running either command. Enable recovery for an existing live terminal with `hc keep <id>`.
 
 ## Environment Variables
 

@@ -17,6 +17,7 @@ local function test(modern)
   local action, selected, created
   local help = modern and "  -fetch\n  -no-fetch\n" or ""
   rex = {
+    set = function() error("setup must not enable resume by default") end,
     action = function(a)
       if a.name == "herdr_worktree_new" then action = a.run end
     end,

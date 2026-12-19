@@ -325,6 +325,13 @@ local function normalize_commands(raw_commands)
   return out
 end
 
+function M.enable_attach_resume()
+  rex.set("resume.trust.hc-rex-attach", {
+    command = { "hc-rex-attach", rex.match.id },
+    detect = true,
+  })
+end
+
 function M.setup(opts)
   opts = opts or {}
   local path_setup = build_path_setup(opts.extra_path or DEFAULT_EXTRA_PATHS)

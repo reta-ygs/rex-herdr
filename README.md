@@ -67,10 +67,23 @@ herdr.setup({
 })
 ```
 
+## Restart recovery
+
+On servers with Rex Program Resume support, add this after `herdr.setup(...)` in `init.lua`:
+
+```lua
+herdr.enable_attach_resume()
+```
+
+This opts in to automatically running `hc-rex-attach <id>` again in its original pane. Install the `hc-rex-attach` executable or symlink on the server's PATH. Rex detects the running command, not the pane label. A pane already restored as a plain shell needs to be reattached once. The rule does not cover flags, arbitrary commands, or the `hc attach` fallback.
+
+Separately, `hc-rex new` and `hc-rex wt-new` now use `hc run --keep`. After a host restart, herdr-core can resume a program that reported a resume command, or start a shell instead. Normal exits remain final. Enable recovery for an existing live terminal with `hc keep <id>`.
+
 ## Environment Variables
 
 | Variable | Default | Description |
 |---|---|---|
+| `REX_HERDR_KEEP` | `1` | Set to `0` to omit `--keep` when creating terminals with `new` or `wt-new`. |
 | `HERDR_WORKTREE_ROOT` | `~/.herdr/worktrees` | Root directory for managed git worktrees |
 | `REX_HERDR_WORKSPACE_ROOT` | `~/workspace` | Colon-separated roots scanned by `hc-rex wt-repos` |
 | `REX_HERDR_COMMANDS` | auto-detected (`pi`, `codex`, `claude`, `agy`) | Comma-separated `cmd:description` list for interactive `hc-rex wt-new` |

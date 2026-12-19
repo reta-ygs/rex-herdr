@@ -17,6 +17,7 @@ local function test(modern)
   local action, selected, created
   local help = modern and "  -fetch\n  -no-fetch\n" or ""
   rex = {
+    set = function() error("setup must not enable resume by default") end,
     action = function(a)
       if a.name == "herdr_worktree_new" then action = a.run end
     end,
@@ -71,3 +72,17 @@ end
 
 test(false)
 test(true)
+
+local rule
+rex = {
+  match = { id = {} },
+  set = function(name, config)
+    assert(name == "resume.trust.hc-rex-attach")
+    rule = config
+  end,
+}
+local herdr = dofile("lua/rex_herdr.lua")
+assert(rule == nil)
+herdr.enable_attach_resume()
+assert(rule.detect and #rule.command == 2)
+assert(rule.command[1] == "hc-rex-attach" and rule.command[2] == rex.match.id)

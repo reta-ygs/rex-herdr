@@ -73,6 +73,35 @@
         { pkgs, system }:
         {
           default = self.packages.${system}.default;
+          recovery =
+            pkgs.runCommand "check-recovery"
+              {
+                nativeBuildInputs = [
+                  pkgs.git
+                  pkgs.lua
+                  (pkgs.writeShellScriptBin "hc-rex-attach" ''test "$1" = t1'')
+                  self.packages.${system}.default
+                  (pkgs.writeShellScriptBin "hc" ''
+                    [[ "$1 $2 $3" == "--json run --bg" ]] || exit 1
+                    echo run >> "$HC_LOG"
+                    for arg in "$@"; do
+                      [[ "$arg" != --keep ]] || exit 1
+                    done
+                    echo '{"address":"t1"}'
+                  '')
+                ];
+              }
+              ''
+                (cd ${self} && lua lua/worktree_test.lua)
+                export HERDR_WORKTREE_ROOT="$PWD/trees" HC_LOG="$PWD/calls" REX_HERDR_KEEP=0
+                git init -b main repo
+                git -C repo -c user.name=test -c user.email=test@example.org commit --allow-empty -m initial
+                hc-rex new --here -- sh
+                test "$(wc -l < "$HC_LOG")" -eq 1
+                hc-rex wt-new --no-fetch --json "$PWD/repo" feature -- sh
+                test "$(wc -l < "$HC_LOG")" -eq 2
+                touch "$out"
+              '';
           formatting =
             pkgs.runCommand "check-formatting"
               {

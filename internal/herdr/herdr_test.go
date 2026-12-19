@@ -4,9 +4,27 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestTerminalRunArgs(t *testing.T) {
+	t.Setenv("REX_HERDR_KEEP", "")
+	command := []string{"editor", "two words"}
+	got := TerminalRunArgs("work", "/project", command)
+	want := []string{"--json", "run", "--bg", "--keep", "--name", "work", "--cwd", "/project", "editor", "two words"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("default args = %q, want %q", got, want)
+	}
+
+	t.Setenv("REX_HERDR_KEEP", "0")
+	got = TerminalRunArgs("", "", command)
+	want = []string{"--json", "run", "--bg", "editor", "two words"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("opt-out args = %q, want %q", got, want)
+	}
+}
 
 func TestFilterNewDefaultCandidates(t *testing.T) {
 	candidates := []string{

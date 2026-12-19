@@ -1050,6 +1050,20 @@ func Pick(split, anchorBlock, sessionID string, here bool) int {
 	return OpenInRexOrHere(AttachCommand(chosenAddr), fmt.Sprintf("%s [%s]", chosen.DisplayName(), chosenAddr), chosen.Cwd, split, anchorBlock, sessionID, "", here)
 }
 
+func TerminalRunArgs(name, cwd string, command []string) []string {
+	args := []string{"--json", "run", "--bg"}
+	if os.Getenv("REX_HERDR_KEEP") != "0" {
+		args = append(args, "--keep")
+	}
+	if name != "" {
+		args = append(args, "--name", name)
+	}
+	if cwd != "" {
+		args = append(args, "--cwd", cwd)
+	}
+	return append(args, command...)
+}
+
 func NewTerminal(name, cwd, split, sessionID string, here bool, command []string) int {
 	if len(command) == 0 {
 		shell := os.Getenv("SHELL")
@@ -1058,16 +1072,7 @@ func NewTerminal(name, cwd, split, sessionID string, here bool, command []string
 		}
 		command = []string{shell}
 	}
-	args := []string{"--json", "run", "--bg"}
-	if name != "" {
-		args = append(args, "--name", name)
-	}
-	if cwd != "" {
-		args = append(args, "--cwd", cwd)
-	}
-	args = append(args, command...)
-
-	cmd := exec.Command("hc", args...)
+	cmd := exec.Command("hc", TerminalRunArgs(name, cwd, command)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

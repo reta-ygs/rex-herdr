@@ -867,8 +867,7 @@ func Create(opts CreateOptions) int {
 		}
 	}
 
-	hcArgs := append([]string{"--json", "run", "--bg", "--name", termName, "--cwd", wtPath}, command...)
-	cmd := exec.Command("hc", hcArgs...)
+	cmd := exec.Command("hc", herdr.TerminalRunArgs(termName, wtPath, command)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

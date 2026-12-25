@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/reta-ygs/rex-herdr/internal/herdr"
@@ -75,6 +76,7 @@ type mockRexBlock struct {
 type mockRexLayer struct {
 	id     string
 	kind   string
+	state  string
 	bounds [4]float64
 	blocks []*mockRexBlock
 }
@@ -82,13 +84,15 @@ type mockRexLayer struct {
 type mockRexWindow struct {
 	id     string
 	label  string
+	focus  string
 	layers []*mockRexLayer
 }
 
 type mockRexSession struct {
-	id      string
-	label   string
-	windows []*mockRexWindow
+	id       string
+	label    string
+	windows  []*mockRexWindow
+	detached []string
 }
 
 type mockRexState struct {
@@ -96,6 +100,8 @@ type mockRexState struct {
 	sessions map[string]*mockRexSession
 	calls    []string
 	killed   []string
+	layers   []string
+	fail     func(method string, apply func() (map[string]any, error)) (map[string]any, error)
 }
 
 func newMockRexState() *mockRexState {
@@ -128,6 +134,19 @@ func (m *mockRexState) collectLayoutBlocks(node map[string]any) []*mockRexBlock 
 func (m *mockRexState) apiCall(method string, payload any) (map[string]any, error) {
 	m.calls = append(m.calls, method)
 	req, _ := payload.(map[string]any)
+	apply := func() (map[string]any, error) { return m.perform(method, req) }
+	if m.fail != nil {
+		return m.fail(method, apply)
+	}
+	return apply()
+}
+
+func (m *mockRexState) perform(method string, req map[string]any) (map[string]any, error) {
+	if method != "session.view" {
+		if sid, ok := req["session_id"].(string); ok && m.sessions[sid] != nil {
+			defer m.keepVisible(m.sessions[sid])
+		}
+	}
 
 	switch method {
 	case "session.list":
@@ -151,16 +170,17 @@ func (m *mockRexState) apiCall(method string, payload any) (map[string]any, erro
 				for _, b := range l.blocks {
 					blocks = append(blocks, map[string]any{"block_id": b.id, "label": b.label})
 				}
-				layers = append(layers, map[string]any{
-					"layer_id": l.id,
-					"kind":     l.kind,
-					"blocks":   blocks,
-				})
+				layer := map[string]any{"layer_id": l.id, "kind": l.kind, "blocks": blocks, "bounds": []any{l.bounds[0], l.bounds[1], l.bounds[2], l.bounds[3]}}
+				if l.state != "" {
+					layer["state"] = l.state
+				}
+				layers = append(layers, layer)
 			}
 			wins = append(wins, map[string]any{
-				"window_id": w.id,
-				"label":     w.label,
-				"layers":    layers,
+				"window_id":        w.id,
+				"label":            w.label,
+				"layers":           layers,
+				"focused_block_id": w.focus,
 			})
 		}
 		return map[string]any{"session_id": s.id, "label": s.label, "windows": wins}, nil
@@ -197,6 +217,19 @@ func (m *mockRexState) apiCall(method string, payload any) (map[string]any, erro
 		}
 		m.sessions[s.id] = s
 		return map[string]any{"session_id": s.id, "initial_windows": initResp}, nil
+
+	case "session.new_window":
+		sid, _ := req["session_id"].(string)
+		label, _ := req["window_label"].(string)
+		layout, _ := req["layout"].(map[string]any)
+		blocks := m.collectLayoutBlocks(layout)
+		w := &mockRexWindow{id: m.nextID("window"), label: label, layers: []*mockRexLayer{{id: m.nextID("layer"), kind: "tiled", blocks: blocks}}}
+		m.sessions[sid].windows = append(m.sessions[sid].windows, w)
+		bids := make([]any, 0, len(blocks))
+		for _, b := range blocks {
+			bids = append(bids, b.id)
+		}
+		return map[string]any{"window_id": w.id, "block_ids": bids}, nil
 
 	case "session.new_split":
 		sid, _ := req["session_id"].(string)
@@ -245,6 +278,20 @@ func (m *mockRexState) apiCall(method string, payload any) (map[string]any, erro
 		}
 		return nil, fmt.Errorf("window not found: %s", wid)
 
+	case "session.set_layer_state":
+		lid, _ := req["layer_id"].(string)
+		state, _ := req["state"].(string)
+		m.layers = append(m.layers, state)
+		for _, w := range m.sessions[req["session_id"].(string)].windows {
+			for _, l := range w.layers {
+				if l.id == lid {
+					l.state = state
+					return map[string]any{}, nil
+				}
+			}
+		}
+		return nil, fmt.Errorf("layer not found")
+
 	case "session.set_window_label":
 		sid, _ := req["session_id"].(string)
 		wid, _ := req["window_id"].(string)
@@ -273,33 +320,32 @@ func (m *mockRexState) apiCall(method string, payload any) (map[string]any, erro
 		}
 		return nil, fmt.Errorf("block not found")
 
-	case "session.close_layer":
-		sid, _ := req["session_id"].(string)
-		lid, _ := req["layer_id"].(string)
-		for _, w := range m.sessions[sid].windows {
-			for i, l := range w.layers {
-				if l.id == lid {
-					w.layers = append(w.layers[:i], w.layers[i+1:]...)
-					return map[string]any{}, nil
+	case "session.list_blocks":
+		blocks := []any{}
+		s := m.sessions[req["session_id"].(string)]
+		for _, id := range s.detached {
+			blocks = append(blocks, map[string]any{"block_id": id})
+		}
+		for _, w := range s.windows {
+			for _, l := range w.layers {
+				for _, b := range l.blocks {
+					blocks = append(blocks, map[string]any{"block_id": b.id})
 				}
 			}
 		}
-		return nil, fmt.Errorf("layer not found")
+		return map[string]any{"blocks": blocks}, nil
 
 	case "block.close":
 		sid, _ := req["session_id"].(string)
 		bid, _ := req["block_id"].(string)
 		s := m.sessions[sid]
-		for wi, w := range s.windows {
+		for _, w := range s.windows {
 			for li, l := range w.layers {
 				for bi, b := range l.blocks {
 					if b.id == bid {
 						l.blocks = append(l.blocks[:bi], l.blocks[bi+1:]...)
-						if len(l.blocks) == 0 {
+						if len(l.blocks) == 0 && l.kind == "floating" {
 							w.layers = append(w.layers[:li], w.layers[li+1:]...)
-						}
-						if len(w.layers) == 0 {
-							s.windows = append(s.windows[:wi], s.windows[wi+1:]...)
 						}
 						return map[string]any{"block_id": bid}, nil
 					}
@@ -310,6 +356,22 @@ func (m *mockRexState) apiCall(method string, payload any) (map[string]any, erro
 	}
 
 	return nil, fmt.Errorf("unexpected method: %s", method)
+}
+
+func (m *mockRexState) keepVisible(s *mockRexSession) {
+	s.windows = slices.DeleteFunc(s.windows, func(w *mockRexWindow) bool {
+		return !slices.ContainsFunc(w.layers, func(l *mockRexLayer) bool { return len(l.blocks) > 0 })
+	})
+	for _, w := range s.windows {
+		if !slices.ContainsFunc(w.layers, func(l *mockRexLayer) bool { return len(l.blocks) > 0 && l.state == "" }) {
+			for _, l := range w.layers {
+				if len(l.blocks) > 0 {
+					l.state = ""
+					break
+				}
+			}
+		}
+	}
 }
 
 func (m *mockRexState) killSession(sid string) error {
@@ -361,7 +423,7 @@ func TestReconcileSameWorktreeSplitsAndChildFloatingLayers(t *testing.T) {
 		{Address: "t3", Name: "sub-1", Cwd: wtPath, State: "live", Parent: "t1"},
 		{Address: "t4", Name: "sub-2", Cwd: wtPath, State: "live", Parent: "t1"},
 	}
-	res := Reconcile(dismissed, syncedOnce, gitCache, true)
+	res := Reconcile(dismissed, syncedOnce, gitCache, true, NewChildren(ChildrenFloat))
 	if !res.OK || res.CreatedSessions != 1 || res.CreatedWindows != 1 || res.CreatedLayers != 2 {
 		t.Fatalf("unexpected pass 1 summary: %+v", res)
 	}
@@ -391,7 +453,7 @@ func TestReconcileSameWorktreeSplitsAndChildFloatingLayers(t *testing.T) {
 		herdr.Terminal{Address: "t5", Name: "logs", Cwd: wtPath, State: "live"},
 		herdr.Terminal{Address: "t6", Name: "grandchild", Cwd: mainRepo, State: "live", Parent: "t3"},
 	)
-	res = Reconcile(dismissed, syncedOnce, gitCache, true)
+	res = Reconcile(dismissed, syncedOnce, gitCache, true, NewChildren(ChildrenFloat))
 	if !res.OK || res.CreatedSplits != 1 || res.CreatedLayers != 1 || res.RelabeledWindows != 1 {
 		t.Fatalf("unexpected pass 2 summary: %+v", res)
 	}
@@ -406,7 +468,7 @@ func TestReconcileSameWorktreeSplitsAndChildFloatingLayers(t *testing.T) {
 		{Address: "t5", Name: "logs", Cwd: wtPath, State: "live"},
 		{Address: "t6", Name: "grandchild", Cwd: mainRepo, State: "live", Parent: "t1"},
 	}
-	res = Reconcile(dismissed, syncedOnce, gitCache, true)
+	res = Reconcile(dismissed, syncedOnce, gitCache, true, NewChildren(ChildrenFloat))
 	if !res.OK || res.ClosedBlocks != 1 || res.ClosedLayers != 1 || res.DestroyedSessions != 0 {
 		t.Fatalf("unexpected pass 3 summary: %+v", res)
 	}
@@ -416,7 +478,7 @@ func TestReconcileSameWorktreeSplitsAndChildFloatingLayers(t *testing.T) {
 
 	// Pass 4: all terminals exit; session is destroyed.
 	currentTerms = nil
-	res = Reconcile(dismissed, syncedOnce, gitCache, true)
+	res = Reconcile(dismissed, syncedOnce, gitCache, true, NewChildren(ChildrenFloat))
 	if !res.OK || res.DestroyedSessions != 1 || len(mock.sessions) != 0 {
 		t.Fatalf("unexpected pass 4 summary: %+v (remaining sessions=%d)", res, len(mock.sessions))
 	}

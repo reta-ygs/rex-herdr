@@ -42,11 +42,9 @@ type childPlace struct {
 }
 
 type unminimizedLayer struct {
-	sessionID    string
-	layerID      string
-	bounds       []float64
-	revision     float64
-	isUnanswered bool
+	sessionID string
+	layerID   string
+	bounds    []float64
 }
 
 type Children struct {
@@ -55,15 +53,25 @@ type Children struct {
 	places      map[string]childPlace
 	unminimized map[string]unminimizedLayer
 	records     map[string]herdr.Record
+	blocks      map[string]string
 	recheck     bool
 }
 
 func NewChildren(mode ChildMode) *Children {
-	return &Children{Mode: mode, places: map[string]childPlace{}, unminimized: map[string]unminimizedLayer{}, records: map[string]herdr.Record{}}
+	return &Children{Mode: mode, places: map[string]childPlace{}, unminimized: map[string]unminimizedLayer{}, records: map[string]herdr.Record{}, blocks: map[string]string{}}
 }
 
 func (c *Children) minimized() bool {
 	return c.Mode == ChildrenMinimized
+}
+
+func (c *Children) windowLabel(win *windowInfo, loc Location, terms []herdr.Terminal) string {
+	if c.minimized() && win.NonHCBlockCount > 0 && len(terms) == 1 {
+		term := terms[0]
+		term.Address = ""
+		terms = []herdr.Terminal{term}
+	}
+	return SyncWorktreeWindowLabel(loc.WorktreeName, loc.SessionGroup, terms)
 }
 
 func (c *Children) forget(addr string) {
@@ -203,7 +211,10 @@ func (c *Children) minimize(addr string, layer unminimizedLayer, summary *Summar
 		return
 	}
 	summary.Errors = append(summary.Errors, fmt.Sprintf("session.set_layer_state(%s): %v", layer.layerID, err))
-	layer.isUnanswered = !strings.Contains(err.Error(), "status=")
+	if !strings.Contains(err.Error(), "(status=4") {
+		delete(c.unminimized, addr)
+		return
+	}
 	c.unminimized[addr] = layer
 	c.recheck = true
 }
@@ -220,31 +231,11 @@ func (c *Children) retryMinimize(addr string, ex existingBlock, summary *Summary
 	if !ok {
 		return
 	}
-	mayHaveBeenRestored := pending.isUnanswered && ex.Revision > pending.revision+1
-	if mayHaveBeenRestored || !pending.isUntouched(ex.layerState) {
+	if !pending.isUntouched(ex.layerState) {
 		delete(c.unminimized, addr)
 		return
 	}
-	pending.revision = ex.Revision
 	c.minimize(addr, pending, summary)
-}
-
-func (c *Children) settleUnanswered() {
-	for addr, pending := range c.unminimized {
-		if !pending.isUnanswered {
-			continue
-		}
-		view, err := rexAPICallFn("session.view", map[string]any{"session_id": pending.sessionID})
-		if err != nil {
-			continue
-		}
-		if !pending.isUntouched(findLayer(view, pending.layerID)) {
-			delete(c.unminimized, addr)
-			continue
-		}
-		pending.isUnanswered = false
-		c.unminimized[addr] = pending
-	}
 }
 
 type childPass struct {
@@ -261,7 +252,6 @@ type childPass struct {
 	rootsInWindow  map[windowKey][]herdr.Terminal
 	closing        []existingBlock
 	syncedOnce     map[string]bool
-	created        map[string]int
 	isDismissed    func(addr string) bool
 	isViewComplete bool
 }
@@ -324,6 +314,9 @@ func (p *childPass) target(addr string) (win *windowInfo, isLater bool) {
 }
 
 func (p *childPass) run(summary *Summary) {
+	slices.SortStableFunc(p.addrs, func(a, b string) int {
+		return cmp.Compare(len(p.children.liveAncestors(a, p.live)), len(p.children.liveAncestors(b, p.live)))
+	})
 	inWindow := make(map[windowKey][]herdr.Terminal)
 	for _, addr := range p.addrs {
 		ex, ok := p.existing[addr]
@@ -334,9 +327,7 @@ func (p *childPass) run(summary *Summary) {
 		relabelBlock(ex, SyncWindowLabel(p.live[addr], p.locations[addr].WorktreeName), summary)
 		key := windowKey{SessionID: ex.SessionID, WindowID: ex.WindowID}
 		inWindow[key] = append(inWindow[key], p.live[addr])
-		win := p.windows[key]
-		p.shownIn[addr] = win
-		p.children.places[addr] = childPlace{window: key, alone: p.remaining(win) == 1}
+		p.shownIn[addr] = p.windows[key]
 		p.children.retryMinimize(addr, ex, summary)
 	}
 	for _, addr := range p.addrs {
@@ -350,7 +341,11 @@ func (p *childPass) run(summary *Summary) {
 		}
 		p.open(addr, win, summary)
 	}
-	p.children.settleUnanswered()
+	for _, addr := range p.addrs {
+		if win := p.shownIn[addr]; win != nil {
+			p.children.places[addr] = childPlace{window: windowKey{SessionID: win.SessionID, WindowID: win.WindowID}, alone: p.remaining(win) == 1}
+		}
+	}
 	for key, terms := range inWindow {
 		win := p.windows[key]
 		if len(p.rootsInWindow[key]) > 0 {
@@ -358,7 +353,7 @@ func (p *childPass) run(summary *Summary) {
 		}
 		loc := p.locations[terms[0].Address]
 		if isSyncedWindowLabel(win.Label, loc, terms, p.live) {
-			relabelWindow(win, SyncWorktreeWindowLabel(loc.WorktreeName, loc.SessionGroup, terms), summary)
+			relabelWindow(win, p.children.windowLabel(win, loc, terms), summary)
 		}
 	}
 }
@@ -379,11 +374,8 @@ func (p *childPass) open(addr string, win *windowInfo, summary *Summary) {
 	win.FloatingCount++
 	win.HCBlockCount++
 	summary.CreatedLayers++
-	p.created[win.SessionID]++
 	p.syncedOnce[addr] = true
 	p.shownIn[addr] = win
-	p.children.places[addr] = childPlace{window: windowKey{SessionID: win.SessionID, WindowID: win.WindowID}}
 	layerID, _ := res["layer_id"].(string)
-	revision, _ := res["revision"].(float64)
-	p.children.minimize(addr, unminimizedLayer{sessionID: win.SessionID, layerID: layerID, bounds: bounds[:], revision: revision}, summary)
+	p.children.minimize(addr, unminimizedLayer{sessionID: win.SessionID, layerID: layerID, bounds: bounds[:]}, summary)
 }

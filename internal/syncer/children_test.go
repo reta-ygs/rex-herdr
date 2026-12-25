@@ -352,33 +352,24 @@ func failOnce(message string, applied bool) func(string, func() (map[string]any,
 	}
 }
 
-func TestAFailedMinimizeIsRetriedOnlyWhileTheLayerIsUntouched(t *testing.T) {
-	const refused, lost = "failed (status=409 code=conflict)", "signal: killed"
+func TestARefusedMinimizeIsRetriedOnlyWhileTheLayerIsUntouched(t *testing.T) {
 	for name, c := range map[string]struct {
-		message string
-		applied bool
-		between func(f *fixture, w *mockRexWindow, l *mockRexLayer)
+		between func(w *mockRexWindow, l *mockRexLayer)
 		want    string
 	}{
-		"refused":               {refused, false, nil, "minimized"},
-		"no answer":             {lost, false, nil, "minimized"},
-		"no answer but applied": {lost, true, nil, "minimized"},
-		"restored by the user":  {lost, true, func(f *fixture, _ *mockRexWindow, l *mockRexLayer) { l.state = ""; f.session("repo").rev++ }, ""},
-		"used by the user":      {refused, false, func(_ *fixture, w *mockRexWindow, l *mockRexLayer) { w.focus = l.blocks[0].id }, ""},
-		"moved by the user":     {lost, false, func(_ *fixture, _ *mockRexWindow, l *mockRexLayer) { l.bounds[0] = 0 }, ""},
-		"another change":        {lost, false, func(f *fixture, _ *mockRexWindow, _ *mockRexLayer) { f.session("repo").rev += 5 }, "minimized"},
+		"untouched":         {func(*mockRexWindow, *mockRexLayer) {}, "minimized"},
+		"used by the user":  {func(w *mockRexWindow, l *mockRexLayer) { w.focus = l.blocks[0].id }, ""},
+		"moved by the user": {func(_ *mockRexWindow, l *mockRexLayer) { l.bounds[0] = 0 }, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.terms = family(f)
-			f.rex.fail = failOnce(c.message, c.applied)
+			f.rex.fail = failOnce("failed (status=409 code=conflict)", false)
 			if res := f.pass(); res.OK || !f.children.recheck {
 				t.Fatalf("expected a recorded error and another pass soon, got %+v", res)
 			}
 			l := f.layer(t, "child [t2]")
-			if c.between != nil {
-				c.between(f, f.session("repo").windows[0], l)
-			}
+			c.between(f.session("repo").windows[0], l)
 			f.reconcile(t)
 			if l.state != c.want {
 				t.Fatalf("got state %q, want %q", l.state, c.want)
@@ -392,54 +383,228 @@ func TestAFailedMinimizeIsRetriedOnlyWhileTheLayerIsUntouched(t *testing.T) {
 	}
 }
 
-func TestALostMinimizeIsRetriedWhenOtherChildrenOpenInTheSamePass(t *testing.T) {
-	f := newFixture(t)
-	f.terms = append(family(f),
-		herdr.Terminal{Address: "t3", Name: "second", Cwd: f.repo, Parent: "t1"},
-		herdr.Terminal{Address: "t4", Name: "third", Cwd: f.repo, Parent: "t1"},
-	)
-	f.rex.fail = failOnce("context deadline exceeded", false)
-	f.pass()
-	f.reconcile(t)
-	f.expect(t, "repo|lead [t1]|tiled|lead [t1]", "repo|lead [t1]|minimized floating|child [t2]",
-		"repo|lead [t1]|minimized floating|second [t3]", "repo|lead [t1]|minimized floating|third [t4]")
-}
-
-func TestAMinimizeOfUnknownOutcomeIsRetriedOnlyWhenNothingElseChanged(t *testing.T) {
-	for name, c := range map[string]struct {
-		applied bool
-		want    string
-	}{"not applied": {false, "minimized"}, "applied and restored": {true, ""}} {
-		t.Run(name, func(t *testing.T) {
+func TestAMinimizeOfUnknownOutcomeIsNeverRetried(t *testing.T) {
+	for _, message := range []string{"signal: killed", "failed (status=503 code=unavailable)"} {
+		for _, applied := range []bool{false, true} {
 			f := newFixture(t)
 			f.terms = family(f)
-			hasFailed := false
-			f.rex.fail = func(method string, apply func() (map[string]any, error)) (map[string]any, error) {
-				if method == "session.set_layer_state" && !hasFailed {
-					hasFailed = true
-					if c.applied {
-						_, _ = apply()
-					}
-					return nil, errors.New("signal: killed")
-				}
-				if method == "session.view" && hasFailed {
-					return nil, errors.New("signal: killed")
-				}
-				return apply()
+			f.rex.fail = failOnce(message, applied)
+			if res := f.pass(); len(res.Errors) != 1 || f.children.recheck {
+				t.Fatalf("expected one recorded error and no early pass, got %+v", res)
 			}
-			f.pass()
 			l := f.layer(t, "child [t2]")
-			if c.applied {
-				l.state = ""
-				f.session("repo").rev++
+			if (l.state == "minimized") != applied {
+				t.Fatalf("applied %v: got state %q", applied, l.state)
 			}
-			f.rex.fail = nil
+			l.state = ""
 			f.reconcile(t)
-			if l.state != c.want {
-				t.Fatalf("got state %q, want %q", l.state, c.want)
+			f.reconcile(t)
+			if l.state != "" {
+				t.Fatal("the layer was minimized again")
 			}
-		})
+		}
 	}
+}
+
+func (f *fixture) openManualPane(window *mockRexWindow) *mockRexBlock {
+	pane := &mockRexBlock{id: f.rex.nextID("block"), label: "shell"}
+	window.layers[0].blocks = append(window.layers[0].blocks, pane)
+	return pane
+}
+
+func TestAManualPaneOutlivesTheTerminalsOfItsWindow(t *testing.T) {
+	for _, mode := range []ChildMode{ChildrenMinimized, ChildrenFloat} {
+		for name, lives := range map[string][][]int{
+			"roots end, then the child": {{0, 1, 2}, {2}, {}, {}},
+			"child ends with the roots": {{0, 1, 2}, {}, {}},
+			"one root is left":          {{0, 1}, {0}, {}, {}},
+		} {
+			t.Run(string(mode)+" "+name, func(t *testing.T) {
+				f := newFixture(t)
+				f.restart(mode)
+				all := []herdr.Terminal{
+					{Address: "t1", Name: "lead", Cwd: f.repo},
+					{Address: "t2", Name: "logs", Cwd: f.repo},
+					{Address: "t3", Name: "child", Cwd: f.repo, Parent: "t1"},
+				}
+				var pane *mockRexBlock
+				var window *mockRexWindow
+				for i, live := range lives {
+					f.terms = nil
+					for _, index := range live {
+						f.terms = append(f.terms, all[index])
+					}
+					f.reconcile(t)
+					if i == 0 {
+						window = f.session("repo").windows[0]
+						pane = f.openManualPane(window)
+						continue
+					}
+					if mode == ChildrenMinimized && syncWindowAddrRe.MatchString(window.label) {
+						t.Errorf("the window with a manual pane is named %q", window.label)
+					}
+				}
+				s := f.session("repo")
+				if s == nil || !slices.Contains(s.windows, window) || !slices.Equal(window.layers[0].blocks, []*mockRexBlock{pane}) || pane.label != "shell" {
+					t.Fatalf("the manual pane is gone or changed: %q", f.shown())
+				}
+			})
+		}
+	}
+}
+
+func TestAWindowNameAloneIsNoEvidence(t *testing.T) {
+	for _, mode := range []ChildMode{ChildrenMinimized, ChildrenFloat} {
+		f := newFixture(t)
+		f.restart(mode)
+		f.terms = family(f)[:1]
+		f.reconcile(t)
+		f.reconcile(t)
+		window := f.session("repo").windows[0]
+		window.layers[0].blocks[0].label = "renamed"
+		f.reconcile(t)
+		f.expect(t, "repo|lead [t1]|tiled|lead [t1]")
+
+		pane := f.openManualPane(window)
+		window.layers[0].blocks = []*mockRexBlock{pane}
+		f.open("notes", "notes", "notes [todo]", "tiled")
+		f.reconcile(t)
+		f.terms = nil
+		f.reconcile(t)
+		f.reconcile(t)
+		f.expect(t, "repo|lead [t1]|tiled|shell", "notes|notes|tiled|notes [todo]")
+
+		f.rex.fail = dropLayers
+		f.reconcile(t)
+		f.expect(t, "repo|lead [t1]|tiled|shell", "notes|notes|tiled|notes [todo]")
+	}
+}
+
+func dropLayers(method string, apply func() (map[string]any, error)) (map[string]any, error) {
+	res, err := apply()
+	if windows, ok := res["windows"].([]any); ok && method == "session.view" {
+		for _, window := range windows {
+			delete(window.(map[string]any), "layers")
+		}
+	}
+	return res, err
+}
+
+func TestAWindowWithoutListedBlocksIsNeverClosed(t *testing.T) {
+	for _, mode := range []ChildMode{ChildrenMinimized, ChildrenFloat} {
+		f := newFixture(t)
+		f.restart(mode)
+		f.terms = family(f)
+		f.open("mine", "lead [t1]", "shell", "tiled")
+		f.open("mine", "child [t2]", "shell", "tiled")
+		f.rex.fail = dropLayers
+		for range 2 {
+			f.reconcile(t)
+			f.expect(t, "mine|lead [t1]|tiled|shell", "mine|child [t2]|tiled|shell")
+		}
+		f.terms = nil
+		f.reconcile(t)
+		f.expect(t, "mine|lead [t1]|tiled|shell", "mine|child [t2]|tiled|shell")
+	}
+}
+
+func TestAFailedViewKeepsTheKnownBlocks(t *testing.T) {
+	for _, mode := range []ChildMode{ChildrenMinimized, ChildrenFloat} {
+		f := newFixture(t)
+		f.restart(mode)
+		f.terms = family(f)[:1]
+		f.reconcile(t)
+		f.reconcile(t)
+		f.layer(t, "lead [t1]").blocks[0].label = "renamed"
+		f.rex.fail = func(method string, apply func() (map[string]any, error)) (map[string]any, error) {
+			if method == "session.view" {
+				return nil, errors.New("timeout")
+			}
+			return apply()
+		}
+		if res := f.pass(); res.OK {
+			t.Fatal("expected an error")
+		}
+		f.rex.fail = nil
+		f.reconcile(t)
+		f.expect(t, "repo|lead [t1]|tiled|lead [t1]")
+		f.terms = nil
+		f.reconcile(t)
+		f.expect(t)
+	}
+}
+
+func TestPanesOpenedDuringAPassStay(t *testing.T) {
+	for _, mode := range []ChildMode{ChildrenMinimized, ChildrenFloat} {
+		for name, c := range map[string]struct {
+			left int
+			open func(f *fixture, s *mockRexSession)
+			want []string
+		}{
+			"in the window": {0, func(f *fixture, s *mockRexSession) { f.openManualPane(s.windows[0]) }, []string{"tiled|shell"}},
+			"in the layer": {1, func(f *fixture, s *mockRexSession) {
+				l := s.windows[0].layers[1]
+				l.blocks = append(l.blocks, &mockRexBlock{id: f.rex.nextID("block"), label: "shell"})
+			}, []string{"tiled|lead [t1]", "floating|shell"}},
+			"detached": {0, func(_ *fixture, s *mockRexSession) { s.detached = []string{"block:detached"} }, nil},
+		} {
+			t.Run(string(mode)+" "+name, func(t *testing.T) {
+				f := newFixture(t)
+				f.restart(mode)
+				f.terms = family(f)
+				f.reconcile(t)
+				f.layer(t, "child [t2]").state = ""
+				f.terms = f.terms[:c.left]
+				s := f.session("repo")
+				isOpened := false
+				f.rex.fail = func(method string, apply func() (map[string]any, error)) (map[string]any, error) {
+					if strings.Contains(method, "close") && !isOpened {
+						isOpened = true
+						c.open(f, s)
+					}
+					return apply()
+				}
+				f.reconcile(t)
+				if !isOpened || f.session("repo") != s {
+					t.Fatal("the session is gone")
+				}
+				for i := range c.want {
+					c.want[i] = "repo|lead [t1]|" + c.want[i]
+				}
+				f.expect(t, c.want...)
+			})
+		}
+	}
+}
+
+func TestAChildThatGainsCompanyMovesWhenTheWindowCloses(t *testing.T) {
+	f := newFixture(t)
+	f.open("mine", "mine", "child [t2]", "tiled")
+	f.terms = family(f)[1:]
+	f.reconcile(t)
+	f.terms = append(f.terms, herdr.Terminal{Address: "t3", Name: "grandchild", Cwd: f.repo, Parent: "t2"})
+	f.reconcile(t)
+	f.expect(t, "mine|mine|tiled|child [t2]", "mine|mine|minimized floating|grandchild [t3]")
+
+	f.session("mine").windows = nil
+	f.terms = append(f.terms, herdr.Terminal{Address: "t4", Name: "logs", Cwd: f.repo})
+	f.reconcile(t)
+	f.reconcile(t)
+	f.expect(t, "repo|logs [t4]|tiled|logs [t4]", "repo|logs [t4]|minimized floating|child [t2]", "repo|logs [t4]|minimized floating|grandchild [t3]")
+}
+
+func TestNewParentsOpenBeforeTheirChildren(t *testing.T) {
+	f := newFixture(t)
+	f.terms = []herdr.Terminal{
+		{Address: "t1", Name: "lead", Cwd: f.repo},
+		{Address: "t10", Name: "grandchild", Cwd: f.other, Parent: "t9"},
+		{Address: "t3", Name: "tool", Cwd: f.other},
+		{Address: "t9", Name: "child", Cwd: f.repo, Parent: "t2"},
+	}
+	f.ended = []herdr.Record{{Address: "t2"}}
+	f.reconcile(t)
+	f.expect(t, "repo|lead [t1]|tiled|lead [t1]", "repo|lead [t1]|minimized floating|child [t9]",
+		"repo|lead [t1]|minimized floating|grandchild [t10]", "other|tool [t3]|tiled|tool [t3]")
 }
 
 func TestEndedParentsLeadToTheNearestLiveAncestor(t *testing.T) {

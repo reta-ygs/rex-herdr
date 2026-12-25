@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -22,8 +23,7 @@ import (
 )
 
 var (
-	syncWindowAddrRe = regexp.MustCompile(`\[([a-z0-9]+)\]$`)
-	terminalLabelRe  = regexp.MustCompile(`\[(t[0-9][a-z0-9]*)\]$`)
+	syncWindowAddrRe = regexp.MustCompile(`\[(t[0-9][a-z0-9]*)\]$`)
 	countSuffixRe    = regexp.MustCompile(`^[0-9]+\)$`)
 )
 
@@ -374,7 +374,6 @@ type existingBlock struct {
 	SessionID   string
 	WindowID    string
 	LayerKind   string
-	Revision    float64
 	BlockID     string
 	BlockLabel  string
 	WindowLabel string
@@ -442,23 +441,8 @@ func readLayerState(window, layer map[string]any) layerState {
 	return state
 }
 
-func findLayer(view map[string]any, layerID string) layerState {
-	windows, _ := view["windows"].([]any)
-	for _, item := range windows {
-		window, _ := item.(map[string]any)
-		layers, _ := window["layers"].([]any)
-		for _, item := range layers {
-			layer, _ := item.(map[string]any)
-			if state := readLayerState(window, layer); state.LayerID == layerID {
-				return state
-			}
-		}
-	}
-	return layerState{}
-}
-
 func isSyncedWindowLabel(label string, loc Location, terms []herdr.Terminal, live map[string]herdr.Terminal) bool {
-	if m := terminalLabelRe.FindStringSubmatch(label); m != nil {
+	if m := syncWindowAddrRe.FindStringSubmatch(label); m != nil {
 		_, isLive := live[m[1]]
 		return !isLive || slices.ContainsFunc(terms, func(t herdr.Terminal) bool { return t.Address == m[1] })
 	}
@@ -530,8 +514,8 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 	windowsByID := make(map[windowKey]*windowInfo)
 	var windowOrder []windowKey
 	isViewComplete := true
-	sessionHCBlocks := make(map[string]int)
-	sessionNonHCBlocks := make(map[string]int)
+	knownBlocks := children.blocks
+	children.blocks = make(map[string]string)
 
 	if rawSessions, ok := sessRes["sessions"].([]any); ok {
 		for _, item := range rawSessions {
@@ -556,7 +540,6 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 				isViewComplete = false
 				continue
 			}
-			revision, _ := view["revision"].(float64)
 			if rawWins, ok := view["windows"].([]any); ok {
 				for _, wItem := range rawWins {
 					wm, ok := wItem.(map[string]any)
@@ -609,26 +592,24 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 							if m := syncWindowAddrRe.FindStringSubmatch(blabel); len(m) == 2 {
 								addr = m[1]
 							} else if lkind != "floating" && len(rawLayers) == 1 && state.LayerBlockCount == 1 {
-								if m := syncWindowAddrRe.FindStringSubmatch(wlabel); len(m) == 2 {
+								if m := syncWindowAddrRe.FindStringSubmatch(wlabel); len(m) == 2 && knownBlocks[bid] == m[1] {
 									addr = m[1]
 								}
 							}
 							if addr != "" {
+								children.blocks[bid] = addr
 								existingBlocks[addr] = existingBlock{
 									layerState:  state,
 									SessionID:   sid,
 									WindowID:    wid,
 									LayerKind:   lkind,
-									Revision:    revision,
 									BlockID:     bid,
 									BlockLabel:  blabel,
 									WindowLabel: wlabel,
 								}
 								win.HCBlockCount++
-								sessionHCBlocks[sid]++
 							} else {
 								win.NonHCBlockCount++
-								sessionNonHCBlocks[sid]++
 							}
 						}
 					}
@@ -643,15 +624,18 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 								WindowLabel: wlabel,
 							}
 							win.HCBlockCount++
-							sessionHCBlocks[sid]++
 						} else {
 							win.NonHCBlockCount++
-							sessionNonHCBlocks[sid]++
 						}
 					}
 				}
 			}
 		}
+	}
+
+	if !isViewComplete {
+		maps.Copy(knownBlocks, children.blocks)
+		children.blocks = knownBlocks
 	}
 
 	liveByAddr := make(map[string]herdr.Terminal, len(liveTerms))
@@ -734,7 +718,6 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 	rootsInWindow := make(map[windowKey][]herdr.Terminal)
 	pendingRootsByGroup := make(map[string][]pendingItem)
 	var blocksToClose []existingBlock
-	createdInSession := make(map[string]int)
 
 	// Pass 1: reconcile root terminals.
 	for _, addr := range rootAddrs {
@@ -745,7 +728,7 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 		if ex, ok := existingBlocks[addr]; ok {
 			syncedOnce[addr] = true
 			currentGroup := sessionLabelsByID[ex.SessionID]
-			if currentGroup != loc.SessionGroup || ex.LayerKind == "floating" {
+			if ex.BlockID != "" && (currentGroup != loc.SessionGroup || ex.LayerKind == "floating") {
 				blocksToClose = append(blocksToClose, ex)
 				pendingRootsByGroup[loc.SessionGroup] = append(pendingRootsByGroup[loc.SessionGroup], pendingItem{
 					WorktreeName: loc.WorktreeName,
@@ -868,7 +851,6 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 				for _, it := range bucket {
 					addr := strings.TrimSpace(it.Terminal.Address)
 					syncedOnce[addr] = true
-					createdInSession[newSID]++
 					if win != nil {
 						addrToWindow[addr] = win
 						wk := windowKey{SessionID: newSID, WindowID: wid}
@@ -907,7 +889,6 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 					targetWin.TiledBlockIDs = append(targetWin.TiledBlockIDs, newBlockIDs...)
 					targetWin.HCBlockCount++
 					summary.CreatedSplits++
-					createdInSession[sid]++
 					addr := strings.TrimSpace(it.Terminal.Address)
 					syncedOnce[addr] = true
 					addrToWindow[addr] = targetWin
@@ -952,7 +933,6 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 			for _, it := range bucket {
 				addr := strings.TrimSpace(it.Terminal.Address)
 				syncedOnce[addr] = true
-				createdInSession[sid]++
 				if win != nil {
 					addrToWindow[addr] = win
 					wk := windowKey{SessionID: sid, WindowID: wid}
@@ -972,7 +952,7 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 
 		if ex, ok := existingBlocks[addr]; ok {
 			syncedOnce[addr] = true
-			needRelocate := targetWin != nil && (ex.SessionID != targetWin.SessionID || ex.WindowID != targetWin.WindowID || ex.LayerKind != "floating")
+			needRelocate := ex.BlockID != "" && targetWin != nil && (ex.SessionID != targetWin.SessionID || ex.WindowID != targetWin.WindowID || ex.LayerKind != "floating")
 			if !needRelocate {
 				relabelBlock(ex, desiredLabel, &summary)
 				if win := windowsByID[windowKey{SessionID: ex.SessionID, WindowID: ex.WindowID}]; win != nil {
@@ -1002,13 +982,12 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 		targetWin.FloatingCount++
 		targetWin.HCBlockCount++
 		summary.CreatedLayers++
-		createdInSession[targetWin.SessionID]++
 		syncedOnce[addr] = true
 		addrToWindow[addr] = targetWin
 	}
 
 	for addr, ex := range existingBlocks {
-		if _, isLive := liveByAddr[addr]; !isLive {
+		if _, isLive := liveByAddr[addr]; !isLive && ex.BlockID != "" {
 			blocksToClose = append(blocksToClose, ex)
 		}
 	}
@@ -1028,7 +1007,6 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 			rootsInWindow:  rootsInWindow,
 			closing:        blocksToClose,
 			syncedOnce:     syncedOnce,
-			created:        createdInSession,
 			isDismissed:    func(addr string) bool { return respectDismissed && dismissed[addr] },
 			isViewComplete: isViewComplete,
 		}).run(&summary)
@@ -1047,63 +1025,48 @@ func Reconcile(dismissed, syncedOnce map[string]bool, gitCache map[string]Locati
 			return roots[i].Address < roots[j].Address
 		})
 		loc := locByAddr[roots[0].Address]
-		desiredWinLabel := SyncWorktreeWindowLabel(loc.WorktreeName, loc.SessionGroup, roots)
+		desiredWinLabel := children.windowLabel(win, loc, roots)
 		relabelWindow(win, desiredWinLabel, &summary)
 	}
 
-	// Pass 5: close blocks/layers for exited terminals and destroy empty sessions.
-	closedBySession := make(map[string]int)
+	// Pass 5: close blocks for exited terminals and destroy empty sessions.
+	closedIn := make(map[string]bool)
 	for _, ex := range blocksToClose {
-		if ex.LayerKind == "floating" && ex.LayerID != "" && ex.LayerBlockCount <= 1 {
-			if _, cerr := rexAPICallFn("session.close_layer", map[string]any{
-				"session_id": ex.SessionID,
-				"layer_id":   ex.LayerID,
-			}); cerr != nil {
-				summary.Errors = append(summary.Errors, fmt.Sprintf("session.close_layer(%s): %v", ex.LayerID, cerr))
-				continue
-			}
-			summary.ClosedLayers++
-			closedBySession[ex.SessionID]++
-			continue
-		}
-		if ex.BlockID != "" {
-			if _, cerr := rexAPICallFn("block.close", map[string]any{
-				"session_id": ex.SessionID,
-				"block_id":   ex.BlockID,
-			}); cerr != nil {
-				summary.Errors = append(summary.Errors, fmt.Sprintf("block.close(%s): %v", ex.BlockID, cerr))
-				continue
-			}
-			summary.ClosedBlocks++
-			if win := windowsByID[windowKey{SessionID: ex.SessionID, WindowID: ex.WindowID}]; win != nil {
-				win.HCBlockCount--
-				if win.HCBlockCount <= 0 && win.NonHCBlockCount == 0 {
-					summary.ClosedWindows++
-				}
-			}
-			closedBySession[ex.SessionID]++
-			continue
-		}
-		if _, cerr := rexAPICallFn("session.close_window", map[string]any{
+		if _, cerr := rexAPICallFn("block.close", map[string]any{
 			"session_id": ex.SessionID,
-			"window_id":  ex.WindowID,
+			"block_id":   ex.BlockID,
 		}); cerr != nil {
-			summary.Errors = append(summary.Errors, fmt.Sprintf("session.close_window(%s): %v", ex.WindowID, cerr))
+			summary.Errors = append(summary.Errors, fmt.Sprintf("block.close(%s): %v", ex.BlockID, cerr))
 			continue
 		}
-		summary.ClosedWindows++
-		closedBySession[ex.SessionID]++
+		closedIn[ex.SessionID] = true
+		if ex.LayerKind == "floating" && ex.LayerBlockCount <= 1 {
+			summary.ClosedLayers++
+		} else {
+			summary.ClosedBlocks++
+		}
+		if win := windowsByID[windowKey{SessionID: ex.SessionID, WindowID: ex.WindowID}]; win != nil {
+			win.HCBlockCount--
+			if win.HCBlockCount <= 0 && win.NonHCBlockCount == 0 {
+				summary.ClosedWindows++
+			}
+		}
 	}
 
-	for sid, closedN := range closedBySession {
-		hadHC := sessionHCBlocks[sid]
-		hasNonHC := sessionNonHCBlocks[sid] > 0
-		if hadHC > 0 && closedN >= hadHC && !hasNonHC && createdInSession[sid] == 0 {
-			if kerr := rexKillSessionFn(sid); kerr != nil {
-				summary.Errors = append(summary.Errors, fmt.Sprintf("rex kill(%s): %v", sid, kerr))
-			} else {
-				summary.DestroyedSessions++
-			}
+	for sid := range closedIn {
+		rest, lerr := rexAPICallFn("session.list_blocks", map[string]any{"session_id": sid})
+		if lerr != nil {
+			summary.Errors = append(summary.Errors, fmt.Sprintf("session.list_blocks(%s): %v", sid, lerr))
+			continue
+		}
+		blocks, isListed := rest["blocks"]
+		if left, _ := blocks.([]any); !isListed || len(left) > 0 {
+			continue
+		}
+		if kerr := rexKillSessionFn(sid); kerr != nil {
+			summary.Errors = append(summary.Errors, fmt.Sprintf("rex kill(%s): %v", sid, kerr))
+		} else {
+			summary.DestroyedSessions++
 		}
 	}
 

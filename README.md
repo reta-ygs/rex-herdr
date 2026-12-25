@@ -82,7 +82,7 @@ Separately, `hc-rex new` and `hc-rex wt-new` now use `hc run --keep`. After a ho
 
 ## Mirroring terminals into Rex
 
-`hc-rex-sync` (`hc-rex sync`) keeps one Rex block per live herdr-core terminal and closes the block when the terminal ends. A block you close yourself does not come back while its terminal lives. `REX_HERDR_CHILDREN` controls terminals that another terminal started:
+`hc-rex-sync` (`hc-rex sync`) keeps one Rex block per live herdr-core terminal and closes the block when the terminal ends. A block you close yourself does not come back while its terminal lives. The sync recognizes its blocks by the terminal address at the end of the block's label, such as `[t7]`. It never closes a block because of the name of its window, so a pane you opened yourself stays. It ends a session only when no block is left in it, not even a detached one. `REX_HERDR_CHILDREN` controls terminals that another terminal started:
 
 - `float` (default): a child opens as a floating layer on its nearest live ancestor's window. When no ancestor is left, it opens as a window or split of its own.
 - `minimized`: a child opens as a floating layer in the same way, but starts minimized, without taking focus. After that the layer is yours: the sync never minimizes a layer you restored and never restores one you minimized, also after a restart of the sync.
@@ -92,15 +92,16 @@ Separately, `hc-rex new` and `hc-rex wt-new` now use `hc run --keep`. After a ho
 The nearest live ancestor is found by following the recorded parents, also those that have already ended. When a recorded parent is no longer live, a `tree.parent` label on the child helps: its value names the `tree.slug` label of the parent, so a parent that was started again as a new terminal is found (`-` means no name). The search ends at a terminal without a recorded parent. Whatever that terminal's own `tree.parent` label names is not an ancestor, and a window where it is the only mirrored terminal without a recorded parent never receives the layer.
 
 - A child never opens as a window or split. Its layer, or a block you opened for it by hand, stays where it is until the terminal ends.
-- If the window that held the layer is gone, the child opens minimized on the window of its nearest live ancestor, or else on a mirrored window of the same repository, except the one ruled out above. If there is none, it is not shown until there is one. Closing only the child's own block still dismisses it.
+- If the window that held the layer is gone, the child opens minimized on the window of its nearest live ancestor, or else on a mirrored window of the same repository, except the one ruled out above. If there is none, it is not shown until there is one. Closing only the child's own block still dismisses it, unless the rest of its window also goes away before the next pass: the sync compares snapshots of the windows, so this looks like a lost window and the child opens again.
+- While a window also holds a pane that is not mirrored, the sync names it after its only mirrored terminal without the address.
 - Rex always keeps one visible pane in a window. When the last other pane of a window closes, Rex itself restores one of the minimized layers there.
 - Floating layers that were open before you switched the setting on stay as they are.
 
-If minimizing a new layer fails, the sync reports it and tries again a few seconds later, but only while the layer still looks untouched: open where it was created, not focused, and holding only its own block. If a minimize got no answer and the outcome cannot be found out, a layer that may have been restored is left open. A Rex server without `session.set_layer_state` is reported once, and children then open as normal floating layers.
+If Rex refuses to minimize a new layer, the sync reports it and tries again a few seconds later, but only while the layer still looks untouched: open where it was created, not focused, and holding only its own block. If the outcome is unknown, for example because no answer came, the sync reports it once and leaves the layer as it is. A Rex server without `session.set_layer_state` is reported once, and children then open as normal floating layers.
 
 In Rex for Mac, "Minimize Floating Window" (default `opt+cmd+m`) minimizes a layer, and clicking its capsule restores it.
 
-Terminals without a recorded parent are mirrored in the same way in both modes: as a window of their own, or as a split if a window for the same worktree is already mirrored. `minimized` reads parents and labels, also those of finished terminals, through `hc connect`; if that fails, the pass is skipped and reported instead of guessing. Any other value makes `hc-rex-sync` exit with an error.
+Terminals without a recorded parent open in the same way in both modes: as a window of their own, or as a split if a window for the same worktree is already mirrored. `minimized` reads parents and labels, also those of finished terminals, through `hc connect`; if that fails, the pass is skipped and reported instead of guessing. Any other value makes `hc-rex-sync` exit with an error.
 
 ## Environment Variables
 

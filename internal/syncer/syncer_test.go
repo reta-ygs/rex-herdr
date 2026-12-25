@@ -89,10 +89,10 @@ type mockRexWindow struct {
 }
 
 type mockRexSession struct {
-	id      string
-	label   string
-	rev     int
-	windows []*mockRexWindow
+	id       string
+	label    string
+	windows  []*mockRexWindow
+	detached []string
 }
 
 type mockRexState struct {
@@ -144,7 +144,6 @@ func (m *mockRexState) apiCall(method string, payload any) (map[string]any, erro
 func (m *mockRexState) perform(method string, req map[string]any) (map[string]any, error) {
 	if method != "session.view" {
 		if sid, ok := req["session_id"].(string); ok && m.sessions[sid] != nil {
-			m.sessions[sid].rev++
 			defer m.keepVisible(m.sessions[sid])
 		}
 	}
@@ -184,7 +183,7 @@ func (m *mockRexState) perform(method string, req map[string]any) (map[string]an
 				"focused_block_id": w.focus,
 			})
 		}
-		return map[string]any{"session_id": s.id, "label": s.label, "revision": float64(s.rev), "windows": wins}, nil
+		return map[string]any{"session_id": s.id, "label": s.label, "windows": wins}, nil
 
 	case "session.create":
 		s := &mockRexSession{
@@ -274,8 +273,7 @@ func (m *mockRexState) perform(method string, req map[string]any) (map[string]an
 				for _, nb := range newBlocks {
 					bids = append(bids, nb.id)
 				}
-				s.rev++
-				return map[string]any{"layer_id": l.id, "block_ids": bids, "revision": float64(s.rev - 1)}, nil
+				return map[string]any{"layer_id": l.id, "block_ids": bids}, nil
 			}
 		}
 		return nil, fmt.Errorf("window not found: %s", wid)
@@ -322,18 +320,20 @@ func (m *mockRexState) perform(method string, req map[string]any) (map[string]an
 		}
 		return nil, fmt.Errorf("block not found")
 
-	case "session.close_layer":
-		sid, _ := req["session_id"].(string)
-		lid, _ := req["layer_id"].(string)
-		for _, w := range m.sessions[sid].windows {
-			for i, l := range w.layers {
-				if l.id == lid {
-					w.layers = append(w.layers[:i], w.layers[i+1:]...)
-					return map[string]any{}, nil
+	case "session.list_blocks":
+		blocks := []any{}
+		s := m.sessions[req["session_id"].(string)]
+		for _, id := range s.detached {
+			blocks = append(blocks, map[string]any{"block_id": id})
+		}
+		for _, w := range s.windows {
+			for _, l := range w.layers {
+				for _, b := range l.blocks {
+					blocks = append(blocks, map[string]any{"block_id": b.id})
 				}
 			}
 		}
-		return nil, fmt.Errorf("layer not found")
+		return map[string]any{"blocks": blocks}, nil
 
 	case "block.close":
 		sid, _ := req["session_id"].(string)

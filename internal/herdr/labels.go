@@ -53,13 +53,13 @@ func parseTerminalRecords(output []byte) (map[string]Record, error) {
 		if err := decoder.Decode(&message); err != nil {
 			return nil, fmt.Errorf("hc connect: %w", err)
 		}
-		if message.ID == nil {
+		if message.ID == nil || *message.ID != 0 {
 			continue
 		}
 		if message.Error != nil {
 			return nil, fmt.Errorf("hc connect: %s", message.Error.Message)
 		}
-		if message.Result == nil {
+		if message.Result == nil || message.Result.Terminals == nil {
 			break
 		}
 		records := make(map[string]Record, len(message.Result.Terminals))
